@@ -49,6 +49,21 @@ namespace BIMinFormation.Core.Mapping
         /// </summary>
         public IReadOnlyDictionary<string, ISet<string>?>? RequestedSets { get; private set; }
 
+        /// <summary>
+        /// A standard property the plugin fills by itself (the project address in Pset_Address, IFC 4.3 in 2027) also goes
+        /// out when only the requested sets are exported.
+        /// </summary>
+        public void AlsoRequest(string set, string property)
+        {
+            if (RequestedSets == null) return; // nothing is left out
+            var requested = new Dictionary<string, ISet<string>?>(System.StringComparer.Ordinal);
+            foreach (var pair in RequestedSets) requested[pair.Key] = pair.Value;
+            if (!requested.TryGetValue(set, out var properties)) requested[set] = new HashSet<string>(System.StringComparer.Ordinal) { property };
+            else if (properties != null) requested[set] = new HashSet<string>(properties, System.StringComparer.Ordinal) { property };
+            RequestedSets = requested;
+            CommonPropertySets = true;
+        }
+
         public static ExportSetup Build(IEnumerable<Specification> specifications, IfcSchemaVersion schema,
             ExporterCatalog exporter, string? propertySetsFile, bool onlyRequested = false)
         {

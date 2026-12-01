@@ -17,6 +17,9 @@ namespace BIMinFormation.Revit.Services
         public string Name { get; set; } = "";
         public string Category { get; set; } = "";
         public string TypeName { get; set; } = "";
+
+        /// <summary>A stair run (listed only when it has an entity, to remove it: see ModelReader.HasExportAs).</summary>
+        public bool IsStairRun { get; set; }
         public string Level { get; set; } = "";
         public string? CurrentEntity { get; set; }
         public string? CurrentPredefined { get; set; }
@@ -181,6 +184,7 @@ namespace BIMinFormation.Revit.Services
                     Name = element.Name,
                     Category = element.Category?.Name ?? "",
                     TypeName = type?.Name ?? "",
+                    IsStairRun = element is Autodesk.Revit.DB.Architecture.StairsRun,
                     Level = (document.GetElement(element.LevelId) as Level)?.Name ?? "",
                     CurrentEntity = entity,
                     CurrentPredefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
@@ -224,6 +228,14 @@ namespace BIMinFormation.Revit.Services
             var summary = new ApplySummary();
             var effective = rows.Select(r => (Row: r, Action: r.Effective(context.Schema))).Where(x => x.Action != null)
                 .ToDictionary(x => x.Row, x => x.Action!);
+            // a stair run takes no classification (see ModelReader.HasExportAs): refused with the reason
+            foreach (var run in effective.Keys.Where(r => document.GetElement(r.Id) is Autodesk.Revit.DB.Architecture.StairsRun).ToList())
+            {
+                summary.Failures.Add(run.ElementText + ": " + Tr.T("o lance faz parte da escada: o exportador o escreve como IfcStairFlight sem os ")
+                                     + Tr.T("parâmetros dele, e uma entidade gravada nele o exporta duas vezes. Remova a classificação do lance."));
+                effective.Remove(run);
+            }
+
             var pending = effective.Keys.ToList();
             if (pending.Count == 0)
             {
@@ -468,14 +480,23 @@ namespace BIMinFormation.Revit.Services
             {
                 var element = document.GetElement(row.Id);
                 var specifications = row.Recognition?.Specifications ?? (IReadOnlyList<Specification>)Array.Empty<Specification>();
+                int cleared = element == null ? 0 : ClearRun(element);
                 if (element == null || specifications.Count == 0)
                 {
-                    summary.Unchanged++;
+                    if (cleared > 0) summary.Applied++;
+                    else summary.Unchanged++;
                     continue;
                 }
 
                 if (specifications.All(ClassificationRow.ByEntityOnly))
                 {
+                    if (cleared > 0)
+                    {
+                        // a stair run whose entity was cleared (a specification by entity alone, e.g. every proxy, still saw it)
+                        summary.Applied++;
+                        continue;
+                    }
+
                     summary.Unchanged++;
                     summary.Notes.Add(row.ElementText + ": " + Tr.T("a ficha vale para toda a entidade (") + row.CurrentEntity
                                       + Tr.T("); nada foi gravado no elemento. Para tirá-lo da ficha, mude a entidade (IfcExportAs)."));
@@ -484,7 +505,7 @@ namespace BIMinFormation.Revit.Services
 
                 try
                 {
-                    int changes = 0;
+                    int changes = cleared;
                     foreach (var action in specifications.SelectMany(s => Variants(ClassificationAction.For(s, context.Schema))))
                     {
                         changes += writer.Clear(element, action, w => IdentityRequest(context, w));
@@ -514,6 +535,31 @@ namespace BIMinFormation.Revit.Services
             }
 
             return summary;
+        }
+
+        /// <summary>
+        /// A stair run takes no classification (see ModelReader.HasExportAs): its entity and predefined type go away, whatever
+        /// they are, so the run goes out only as part of its stair. Returns how many parameters were cleared.
+        /// </summary>
+        private static int ClearRun(Element element)
+        {
+            if (!(element is Autodesk.Revit.DB.Architecture.StairsRun)) return 0;
+            int cleared = 0;
+            // the run type is used only by runs: its entity goes too (written there for runs in model groups)
+            var type = element.Document.GetElement(element.GetTypeId());
+            foreach (var (owner, id) in new[]
+                     {
+                         (element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS), (element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE),
+                         (type, BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS), (type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE),
+                     })
+            {
+                var parameter = owner?.get_Parameter(id);
+                if (parameter == null || parameter.IsReadOnly || string.IsNullOrEmpty(parameter.AsString())) continue;
+                parameter.Set(string.Empty);
+                cleared++;
+            }
+
+            return cleared;
         }
 
         /// <summary>

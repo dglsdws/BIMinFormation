@@ -78,6 +78,52 @@ namespace BIMinFormation.Revit.Services
                   + Tr.T("escada por pavimento.");
         }
 
+        /// <summary>Stair runs with IfcExportAs (classified by an earlier version): each goes out twice (see ModelReader.HasExportAs).</summary>
+        public static string? RunsWarning(Document document)
+        {
+            int count = ModelReader.RunsWithExportAs(document);
+            return count == 0
+                ? null
+                : count + Tr.T(" lance(s) de escada com entidade gravada (IfcExportAs): o exportador exporta cada um duas vezes, na ")
+                  + Tr.T("escada e solto. Remova a classificação deles na Classificação.");
+        }
+
+        private static string Parameters(PluginContext context) =>
+            string.IsNullOrEmpty(context.Profile.ParametersFile) ? ParameterWriter.DefaultParametersFile : context.Profile.ParametersFile!;
+
+        /// <summary>
+        /// IFC 4.3 in Revit 2027 (revit-ifc Release_27.x.x): the address attributes of IfcBuilding and IfcSite are deprecated
+        /// in IFC 4.3, so the exporter no longer writes the Project Information address there (2023 to 2026 do,
+        /// IfcBuilding.BuildingAddress). IFC 4.3 puts it in Pset_Address, which the exporter fills from the standard
+        /// parameter Pset_Address.AddressLines on Project Information (IfcSite and IfcBuilding). The Project Address is copied
+        /// there on every export, so it follows the Revit field (not when a specification asks for Pset_Address: then it is
+        /// filled in Fill In Parameters). Needs an open transaction. Returns whether there is an address.
+        /// </summary>
+        internal static bool CopyAddress(Document document, string parametersFile)
+        {
+            var info = document.ProjectInformation;
+            if (info == null) return false;
+            string address = (info.get_Parameter(BuiltInParameter.PROJECT_ADDRESS)?.AsString() ?? "").Trim();
+            var request = PluginContext.Installed.Request("Pset_Address.AddressLines");
+            if (request == null) return false;
+            var parameter = info.get_Parameter(request.Guid);
+            if (address.Length == 0)
+            {
+                if (parameter != null && !parameter.IsReadOnly && !string.IsNullOrEmpty(parameter.AsString())) parameter.Set("");
+                return false;
+            }
+
+            if (parameter == null)
+            {
+                new ParameterWriter(document, parametersFile).Ensure(request, new[] { info.Category });
+                parameter = info.get_Parameter(request.Guid);
+            }
+
+            if (parameter == null || parameter.IsReadOnly) return false;
+            if (parameter.AsString() != address) parameter.Set(address);
+            return true;
+        }
+
         public static ExportSetup Prepare(Document document, PluginContext context, string? propertySetsPath = null)
         {
             context = SpecificationUse.Refresh(document, context); // the mapping covers the specifications in use now
@@ -94,6 +140,7 @@ namespace BIMinFormation.Revit.Services
             var setup = ExportSetup.Build(specifications, context.Schema, context.Exporter, path, context.Profile.ExportOnlyRequested);
             setup.MappingWarnings.AddRange(file.Warnings);
             if (MultistoryWarning(document) is { } stairs) setup.MappingWarnings.Add(stairs);
+            if (RunsWarning(document) is { } runs) setup.MappingWarnings.Add(runs);
             if (!setup.CanExport) return setup;
 
             RefreshDerived(document, context);
@@ -109,6 +156,10 @@ namespace BIMinFormation.Revit.Services
 #if REVIT2027
                 // 2027: the user sets go to the document and the options to the configuration parameter template
                 Adapter.Revit2027Export.WriteUserPropertySets(document, path); // no file: only removes the ones written before
+                // a specification that asks for Pset_Address is filled in Fill In Parameters: the plugin does not touch it
+                bool asked = specifications.Any(s => s.Requirements.Facets.Concat(s.Applicability.Facets).OfType<Ids.PropertyFacet>()
+                    .Any(p => p.PropertySet is Ids.SimpleValue set && set.Text == "Pset_Address"));
+                if (setup.IfcVersion == "IFC4x3" && !asked && CopyAddress(document, Parameters(context))) setup.AlsoRequest("Pset_Address", "AddressLines");
                 ExportConfiguration.Save(document, setup, Adapter.Revit2027Export.SaveParameterTemplate(document, setup));
 #else
                 ExportConfiguration.Save(document, setup);

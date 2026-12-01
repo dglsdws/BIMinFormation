@@ -318,8 +318,24 @@ namespace BIMinFormation.Revit.Adapter
                             && !(e is Level) && !(e is Grid) && !(e is ReferencePlane) && !(e is SketchBase)
                             && !(e is InternalOrigin) && !(e is BasePoint)
                             && !NotExported(e)
+                            && !(e is Autodesk.Revit.DB.Architecture.StairsRun && !HasExportAs(e))
                             && e.get_BoundingBox(null) != null) // no geometry: resources, settings, legends
                 .ToList();
+
+        /// <summary>
+        /// A stair run is not an element of the plugin: the exporter writes it as an IfcStairFlight of its stair and takes none
+        /// of the run's parameters (measured in 2027, MeasureSuite: the plugin set, the EOI and IfcExportAs stay out of it), and
+        /// IfcExportAs on the run makes it go out a second time as an element of its own (the Snowdon Towers runs classified as
+        /// proxies: 43 runs exported twice). A run that already has IfcExportAs stays, so the Classification can remove it
+        /// (<see cref="RunsWithExportAs"/>).
+        /// </summary>
+        internal static bool HasExportAs(Element element) =>
+            !string.IsNullOrEmpty(element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS)?.AsString())
+            || !string.IsNullOrEmpty(element.Document.GetElement(element.GetTypeId())?.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS)?.AsString());
+
+        /// <summary>Stair runs with IfcExportAs: the exporter writes each one twice (in the stair and on its own).</summary>
+        public static int RunsWithExportAs(Document document) =>
+            new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Architecture.StairsRun)).Count(HasExportAs);
 
         /// <summary>
         /// Model elements the exporter never writes as an element of their own (measured in Revit 2027 with the Snowdon Towers

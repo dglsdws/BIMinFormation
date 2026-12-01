@@ -263,8 +263,11 @@ namespace BIMinFormation.Revit.UI
             _remove.Enabled = !Writing && SelectedRows().Any(Removable);
         }
 
-        /// <summary>Row with an applied specification (recognized in the model) that can be removed.</summary>
-        private static bool Removable(ClassificationRow row) => row.Classifications.Count > 0;
+        /// <summary>
+        /// Row with an applied specification (recognized in the model) that can be removed, or a stair run with an entity
+        /// (it goes out twice: see ModelReader.HasExportAs).
+        /// </summary>
+        private static bool Removable(ClassificationRow row) => row.Classifications.Count > 0 || row.IsStairRun;
 
         /// <summary>
         /// Removes the applied Classification of the selected elements (identity, entity, predefined type), after confirmation.

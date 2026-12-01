@@ -55,6 +55,9 @@ namespace BIMinFormation.Revit.Services
             var mapped = context.Mapping.Entities.SelectMany(context.Mapping.For).Where(p => p.ParameterGuid != null)
                 .GroupBy(p => p.ParameterGuid!.Value)
                 .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(p => p.Specification).Distinct().OrderBy(s => s).ToList());
+            // Pset_Address.AddressLines: the Export button keeps the project address there (IFC 4.3 in 2027) without a
+            // specification, so no mapping holds it; it is in use, not a leftover
+            Guid? address = PluginContext.Installed.Request("Pset_Address.AddressLines")?.Guid;
             var result = new List<CleanupCandidate>();
             foreach (var shared in new FilteredElementCollector(document).OfClass(typeof(SharedParameterElement)).Cast<SharedParameterElement>())
             {
@@ -67,7 +70,9 @@ namespace BIMinFormation.Revit.Services
                     Id = shared.Id,
                     Guid = shared.GuidValue,
                     Name = shared.Name,
-                    UsedBy = mapped.TryGetValue(shared.GuidValue, out var usedBy) ? usedBy : Array.Empty<string>(),
+                    UsedBy = mapped.TryGetValue(shared.GuidValue, out var usedBy) ? usedBy
+                        : shared.GuidValue == address ? new[] { Tr.T("endereço do projeto (Exportar IFC, IFC 4.3)") }
+                        : Array.Empty<string>(),
                     WithValue = withValue,
                 });
             }

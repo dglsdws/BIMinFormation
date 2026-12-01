@@ -96,7 +96,9 @@ namespace BIMinFormation.Revit.UI
                 column.ReadOnly = column.Index != ValueColumn;
             }
 
-            var filters = new FlowLayoutPanel { Dock = DockStyle.Top, Height = UiKit.Px(32), WrapContents = false };
+            // the bar wraps to a second line when the window is narrow (1366 px screens, 125–150% scale): nothing is cut off
+            var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true,
+                Margin = Padding.Empty };
             filters.Controls.Add(new Label { Text = Tr.T("Buscar:"), AutoSize = true, Padding = UiKit.Px(0, 6, 0, 0) });
             filters.Controls.Add(_search);
             filters.Controls.Add(_onlyPending);
@@ -107,10 +109,18 @@ namespace BIMinFormation.Revit.UI
             filters.Controls.Add(_copy);
             filters.Controls.Add(_paste);
             _copy.Margin = UiKit.Px(16, 0, 0, 0);
+            // the project, building and authoring fields every IFC has, even when no specification asks for them
+            var project = UiKit.Button(Tr.T("Informações do projeto..."), (s, e) => EditProjectInformation(), 170);
+            project.Margin = UiKit.Px(16, 0, 0, 0);
+            filters.Controls.Add(project);
             _copy.Enabled = _paste.Enabled = false;
-            var top = new Panel { Dock = DockStyle.Top, Height = UiKit.Px(58), Padding = UiKit.Px(8, 4, 8, 0) };
-            top.Controls.Add(filters);
-            top.Controls.Add(_summary);
+            var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1,
+                Padding = UiKit.Px(8, 4, 8, 0) };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _summary.Dock = DockStyle.Fill;
+            _summary.Margin = Padding.Empty;
+            top.Controls.Add(_summary, 0, 0);
+            top.Controls.Add(filters, 0, 1);
 
             // elements on the left with a third of the width; the property grid (more columns and text) takes the rest and is
             // the one that grows when the window grows
@@ -227,6 +237,28 @@ namespace BIMinFormation.Revit.UI
                 _cells.CurrentCell = _cells.Rows[rowIndex].Cells[ValueColumn];
                 _cells.BeginEdit(true);
             }
+        }
+
+        /// <summary>Project Information (project, building, authoring): edited in a window, written to the Revit parameters.</summary>
+        private void EditProjectInformation()
+        {
+            Queue.Enqueue(Tr.T("informações do projeto"), app =>
+            {
+                var fields = ProjectInformationService.Read(Document, Context.Schema);
+                using var form = new ProjectInformationForm(fields);
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                Writing = true;
+                try
+                {
+                    var (changed, error) = ProjectInformationService.Write(Document, form.Fields);
+                    if (error != null) MessageBox.Show(this, error, Tr.T("BIMinFormation — Informações do projeto"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (changed > 0) Rebuild(app);
+                }
+                finally
+                {
+                    Writing = false;
+                }
+            });
         }
 
         /// <summary>Link to Revit: picks the parameter and writes the link to the project profile.</summary>

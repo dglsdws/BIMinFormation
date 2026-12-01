@@ -54,7 +54,13 @@ namespace BIMinFormation.Revit.UI
         private readonly Label _footer = new Label();
         private readonly Button _back;
         private PrevalidationResult _result;
-        private string? _multistory; // stairs the exporter repeats per level (ExportService.MultistoryWarning)
+        private string? _multistory; // stairs the exporter repeats per level, runs it writes twice (ExportService)
+
+        private static string? Warnings(Document document)
+        {
+            var all = new[] { ExportService.MultistoryWarning(document), ExportService.RunsWarning(document) }.Where(w => w != null).ToList();
+            return all.Count == 0 ? null : string.Join(" ", all);
+        }
         private Dictionary<string, ElementInfo> _infos = new Dictionary<string, ElementInfo>();
         private readonly string _project;
         private bool _filling;
@@ -67,7 +73,7 @@ namespace BIMinFormation.Revit.UI
             : base(application, document, queue, context)
         {
             _result = result;
-            _multistory = ExportService.MultistoryWarning(document);
+            _multistory = Warnings(document);
             _project = document.Title;
             UiKit.Setup(this, Tr.T("BIMinFormation — Pré-validação — ") + Document.Title, new Size(1200, 680));
             StartPosition = FormStartPosition.CenterScreen;
@@ -270,7 +276,7 @@ namespace BIMinFormation.Revit.UI
         {
             Context = PluginContext.Create(Document, out _) ?? Context;
             _result = PrevalidationService.Run(Document, Context);
-            _multistory = ExportService.MultistoryWarning(Document);
+            _multistory = Warnings(Document);
             _infos = PrevalidationService.Infos(Document);
             FillSpecs();
             if (_colorView.Checked) UpdateColors(application, true);
