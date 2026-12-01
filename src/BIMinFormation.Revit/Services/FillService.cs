@@ -24,7 +24,21 @@ namespace BIMinFormation.Revit.Services
 
         public string Label => Requirement.Kind == FacetKind.Property
             ? Requirement.PropertySet + " / " + Requirement.Name
-            : Requirement.Name ?? Requirement.Key;
+            : Requirement.Kind == FacetKind.Classification
+                ? Tr.T("Classificação") + " / " + (Requirement.Name ?? Tr.T("qualquer sistema"))
+                : Requirement.Name ?? Requirement.Key;
+
+        /// <summary>
+        /// Classification required by the IDS: the system (<c>null</c> = any) written with the code in the exporter format,
+        /// <c>[System]Code</c>, in the <c>ClassificationCode</c> parameter.
+        /// </summary>
+        public string? ClassificationSystem { get; set; }
+
+        /// <summary>
+        /// The classification code is typed here: Project Information (project, building, site) has no row in the
+        /// Classification, where the codes of the elements are chosen.
+        /// </summary>
+        public bool CodeInFill { get; set; }
 
         public string Specs => string.Join(", ", Requirement.Sources.Select(s => s.Name).Distinct());
 
@@ -70,6 +84,18 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public bool Unlocked { get; set; }
 
+        /// <summary>
+        /// The exporter does not write this standard set for the entity and predefined type of the element (see
+        /// <see cref="ModelReader.PsetApplies"/>): no value gets to the IFC.
+        /// </summary>
+        public string? NotWritten { get; set; }
+
+        /// <summary>
+        /// The element is in a model group and the parameter cannot vary by group instance (length, angle, number, integer,
+        /// yes/no): Revit only changes it in Edit Group. The reason; <c>null</c> = writable.
+        /// </summary>
+        public string? GroupLocked { get; set; }
+
         /// <summary>Revit spec of the parameter that receives a number: shows the value in the project units too.</summary>
         public ForgeTypeId? Spec { get; set; }
 
@@ -100,18 +126,28 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public bool Derived => Link != null && (Link.IsDerived || CopyFrom != null);
 
-        public bool IsWritable => Conflict == null && Parameter != null && !Linked
+        public bool IsWritable => Conflict == null && NotWritten == null && GroupLocked == null && Parameter != null && !Linked
             && (Origin.Origin == ValueOrigin.CustomParameter || Origin.Origin == ValueOrigin.StandardParameter
-                || Origin.Origin == ValueOrigin.AttributeOverride
+                || Origin.Origin == ValueOrigin.AttributeOverride || Origin.Origin == ValueOrigin.ClassificationCode && CodeInFill
                 || Origin.Origin == ValueOrigin.ExporterQuantity && QuantityValuesAccepted
                 && (!ExporterCalculates || Unlocked || Link != null || (ModelValue != null && !ModelValue.IsEmpty)));
 
         public CellResult Evaluate()
         {
-            var result = Conflict != null
+            var result = NotWritten != null ? new CellResult(CellStatus.NotExportable, NotWritten)
+                : GroupLocked != null && Conflict == null && !Linked && (ModelValue == null || ModelValue.IsEmpty)
+                ? new CellResult(CellStatus.Manual, GroupLocked)
+                : GroupLocked != null && Conflict == null && !Linked
+                ? FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, null, DataType, Choices, Positive)
+                : Conflict != null
                 ? new CellResult(CellStatus.Invalid, Tr.T("conflito entre fichas: ") + Conflict)
                 : Linked
                     ? FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, null, DataType, Choices, Positive)
+                // the classification code is what the element is: chosen in the Classification (one column per system)
+                : Origin.Origin == ValueOrigin.ClassificationCode && !CodeInFill
+                    ? (ModelValue == null || ModelValue.IsEmpty
+                        ? new CellResult(CellStatus.Pending, Tr.T("defina o código na Classificação (coluna ") + (ClassificationSystem ?? Tr.T("do sistema")) + ")")
+                        : FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, null, DataType, Choices, Positive))
                 : !IsWritable && Origin.Origin != ValueOrigin.ExporterQuantity && Origin.Origin != ValueOrigin.NotExportable
                     ? new CellResult(CellStatus.Manual, Origin.Detail)
                     : FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, Typed, DataType, Choices, Positive, ExporterCalculates);
@@ -186,10 +222,13 @@ namespace BIMinFormation.Revit.Services
                     : result.Status == CellStatus.Invalid ? Tr.T("inválido") : "vinculado";
             }
 
-            if (CopyFrom != null && (result.Status == CellStatus.Ok || result.Status == CellStatus.Pending))
+            // every link (copied parameter, calculated material or weight): "automático" while the value is due, then "vinculado"
+            if (Derived && (result.Status == CellStatus.Ok || result.Status == CellStatus.Pending))
             {
-                return result.Status == CellStatus.Ok ? Tr.T("vinculado") : Tr.T("vínculo vazio"); // "automático" while the copy is due
+                return result.Status == CellStatus.Ok ? Tr.T("vinculado") : Tr.T("vínculo vazio");
             }
+
+            if (GroupLocked != null && result.Status == CellStatus.Manual) return Tr.T("em grupo");
 
             switch (result.Status)
             {
@@ -359,9 +398,9 @@ namespace BIMinFormation.Revit.Services
             var cells = new List<FillCellModel>();
             foreach (var requirement in plan.Requirements)
             {
-                if (requirement.Kind != FacetKind.Property && requirement.Kind != FacetKind.Attribute)
+                if (requirement.Kind != FacetKind.Property && requirement.Kind != FacetKind.Attribute && requirement.Kind != FacetKind.Classification)
                 {
-                    continue; // entity (Classification), classification, material and partOf go in the notes
+                    continue; // entity (Classification), material and partOf go in the notes
                 }
 
                 var origin = ValueOrigins.Classify(requirement.Facets[0], context.SchemaCatalog, context.Exporter);
@@ -392,7 +431,7 @@ namespace BIMinFormation.Revit.Services
                                             + origin.DataType.PropertyType;
                         }
 
-                        cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity);
+                        cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name));
                         if (cell.Link != null && !cell.Link.IsDerived && mapped?.ParameterGuid != null)
                         {
                             cell.CopyFrom = cell.Link.Parameter; // the mapping kept the plugin parameter despite the link (2027)
@@ -405,10 +444,19 @@ namespace BIMinFormation.Revit.Services
                     }
                     else if ((origin.Origin == ValueOrigin.StandardParameter || origin.Origin == ValueOrigin.ExporterQuantity) && origin.Parameter != null)
                     {
+                        if (requirement.PropertySet!.StartsWith("Pset_", StringComparison.Ordinal)
+                            && !ModelReader.PsetApplies(context.SchemaCatalog, requirement.PropertySet, state.Entity, state.PredefinedType))
+                        {
+                            cell.NotWritten = Tr.T("o exportador não escreve ") + requirement.PropertySet + Tr.T(" em ") + state.Entity
+                                              + (state.PredefinedType != null ? "/" + state.PredefinedType : "")
+                                              + Tr.T(" (vale para outro tipo; a ficha pede conjuntos de outro tipo)");
+                        }
+
                         // a Qto with an installed parameter: empty, the exporter calculates; with a value, the exporter writes it
                         cell.Parameter = requirement.PropertySet + "." + requirement.Name + (cell.OnType ? "[Type]" : "");
                         if (origin.Origin == ValueOrigin.ExporterQuantity)
                         {
+                            cell.NotWritten ??= context.DroppedWeight(state.Entity, requirement.PropertySet!, requirement.Name!);
                             cell.QuantityValuesAccepted = ValueOrigins.AcceptsQuantityValues(context.Exporter);
                             cell.ExporterCalculatesByRule = !ValueOrigins.NotCalculatedByExporter(requirement.Facets[0], context.SchemaCatalog);
                             cell.ExporterCalculates = cell.ExporterCalculatesByRule;
@@ -417,10 +465,24 @@ namespace BIMinFormation.Revit.Services
                             else if (exported) cell.ExporterCalculates = false; // the element came out in the last check without it
 
                             // a link (Revit parameter or calculated weight) is copied to the Qto parameter, which the exporter reads
-                            cell.Link = cell.QuantityValuesAccepted ? context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity) : null;
+                            cell.Link = cell.QuantityValuesAccepted
+                                ? context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name))
+                                : null;
                             if (cell.Link != null && !cell.Link.IsDerived) cell.CopyFrom = cell.Link.Parameter;
                         }
                     }
+                }
+                else if (requirement.Kind == FacetKind.Classification)
+                {
+                    // the code of the system the IDS asks for (any system when it does not say), in the ClassificationCode
+                    // parameter where it already is, or in the first free one (the exporter reads ClassificationCode(2)… too)
+                    cell.ClassificationSystem = requirement.Name;
+                    cell.CodeInFill = element is ProjectInfo; // project, building and site have no row in the Classification
+                    var current = state.Classifications.FirstOrDefault(c => requirement.Name == null
+                                                                            || string.Equals(c.System, requirement.Name, StringComparison.OrdinalIgnoreCase));
+                    string? code = current?.Values.FirstOrDefault();
+                    cell.ModelValue = code == null ? null : StateValue.Of(code);
+                    cell.Parameter = ParameterWriter.ClassificationSlot(element, requirement.Name);
                 }
                 else if (requirement.Name != null && ValueOrigins.AttributeOverrides.TryGetValue(requirement.Name, out var overrideName))
                 {
@@ -494,11 +556,39 @@ namespace BIMinFormation.Revit.Services
                 }
 
                 if (cell.Parameter != null && IfcDataTypes.Classify(cell.DataType) == IfcValueKind.Real) cell.Spec = TargetSpec(element, cell, context);
+                cell.GroupLocked = GroupLock(element, cell, context);
                 cells.Add(cell);
             }
 
             // writable first; the non-writable ones (gray) at the end
             return cells.OrderBy(c => c.IsWritable ? 0 : 1).ToList();
+        }
+
+        /// <summary>
+        /// Why the instance parameter of a grouped element cannot take a value of its own: Revit does not let length, angle,
+        /// number, integer and yes/no parameters vary by group instance (the plugin makes the others vary when it writes).
+        /// </summary>
+        private static string? GroupLock(Element element, FillCellModel cell, PluginContext context)
+        {
+            if (cell.Parameter == null || cell.OnType || element.GroupId == ElementId.InvalidElementId) return null;
+            var parameter = ModelReader.Lookup(element, cell.Parameter);
+            ForgeTypeId? spec;
+            if (parameter != null)
+            {
+                if (parameter.Definition is InternalDefinition definition && definition.VariesAcrossGroups) return null;
+                spec = parameter.Definition.GetDataType();
+            }
+            else
+            {
+                string? name = cell.Origin.DataType?.RevitSpec
+                               ?? (cell.DataType != null ? DataTypeMap.Resolve(cell.DataType, context.Exporter).RevitSpec : null);
+                spec = name == null ? null : RevitSpecs.Resolve(name);
+            }
+
+            if (spec == null || RevitSpecs.VariesInGroups(spec)) return null;
+            string group = element.Document.GetElement(element.GroupId)?.Name ?? "";
+            return Tr.T("elemento do grupo ") + group + Tr.T(": o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não ")
+                   + Tr.T("ter valor próprio em cada cópia do grupo. Preencha em Editar grupo (vale para todas as cópias) ou desagrupe o elemento");
         }
 
         /// <summary>Spec of the parameter that receives the value: the one in the model, or the one the plugin would create.</summary>
@@ -593,6 +683,7 @@ namespace BIMinFormation.Revit.Services
             var writer = new ParameterWriter(document, parametersFile);
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: Preencher Parâmetros"));
             transaction.Start();
+            var watch = TransactionResult.Watch(transaction);
 
             // 1. definitions and bindings, with the union of the batch categories
             var requests = new Dictionary<string, ParameterRequest>(StringComparer.Ordinal);
@@ -637,7 +728,12 @@ namespace BIMinFormation.Revit.Services
             // 3. commit if anything changed
             if (summary.Written > 0)
             {
-                transaction.Commit();
+                string? undone = TransactionResult.Commit(transaction, watch);
+                if (undone != null)
+                {
+                    summary.Failures.Insert(0, undone);
+                    summary.Written = 0;
+                }
             }
             else
             {
@@ -666,6 +762,7 @@ namespace BIMinFormation.Revit.Services
                     return PluginContext.Installed.Request(cell.Parameter!)
                            ?? throw new InvalidOperationException(Tr.T("parâmetro padrão não instalado: ") + cell.Parameter);
                 case ValueOrigin.AttributeOverride:
+                case ValueOrigin.ClassificationCode:
                     return Overrides.Request(cell.Parameter!);
                 default:
                     return null;
@@ -676,6 +773,12 @@ namespace BIMinFormation.Revit.Services
         private static string Normalize(FillCellModel cell)
         {
             string text = cell.Typed!.Trim();
+            if (cell.Requirement.Kind == FacetKind.Classification)
+            {
+                // exporter format: [System]Code (the system as the IDS names it)
+                return (cell.ClassificationSystem != null ? "[" + cell.ClassificationSystem + "]" : "") + text;
+            }
+
             switch (IfcDataTypes.Classify(cell.DataType))
             {
                 case IfcValueKind.Real:

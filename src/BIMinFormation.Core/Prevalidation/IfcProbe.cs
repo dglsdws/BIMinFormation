@@ -9,9 +9,6 @@ namespace BIMinFormation.Core.Prevalidation
     /// <summary>Summary of the check in the IFC.</summary>
     public sealed class IfcProbeInfo
     {
-        /// <summary>IFC exported for the check (temporary folder).</summary>
-        public string IfcPath { get; }
-
         public DateTime When { get; }
         public IfcSchemaVersion Schema { get; }
 
@@ -30,9 +27,17 @@ namespace BIMinFormation.Core.Prevalidation
         /// <summary>Applicable only in the IFC, with no matching Revit element (e.g. project, site).</summary>
         public int OnlyInIfc { get; set; }
 
-        public IfcProbeInfo(string ifcPath, DateTime when, IfcSchemaVersion schema)
+        /// <summary>
+        /// Applicable in the IFC through a copy the exporter makes of a Revit element, with a GlobalId of its own and the
+        /// element id in the Tag (a stair repeated on each level by "Multistory Top Level"): shown on the Revit element.
+        /// </summary>
+        public int Copies { get; set; }
+
+        /// <summary>Warnings the Revit exporter raised in the export of the check (elements it could not export).</summary>
+        public List<string> ExporterWarnings { get; } = new List<string>();
+
+        public IfcProbeInfo(DateTime when, IfcSchemaVersion schema)
         {
-            IfcPath = ifcPath;
             When = when;
             Schema = schema;
         }
@@ -51,9 +56,9 @@ namespace BIMinFormation.Core.Prevalidation
         /// </summary>
         private static readonly HashSet<string> ProjectLevel = new HashSet<string>(StringComparer.Ordinal) { "IFCPROJECT", "IFCBUILDING", "IFCSITE" };
 
-        public static PrevalidationResult Merge(PrevalidationResult model, ModelState ifc, string ifcPath, DateTime when)
+        public static PrevalidationResult Merge(PrevalidationResult model, ModelState ifc, DateTime when)
         {
-            var info = new IfcProbeInfo(ifcPath, when, ifc.Schema);
+            var info = new IfcProbeInfo(when, ifc.Schema);
             var specifications = model.Specifications.Select(s => s.Specification).ToList();
 
             // the IFC evaluated as the client's validator would, by GlobalId
@@ -83,11 +88,21 @@ namespace BIMinFormation.Core.Prevalidation
             }
 
             var revitByGlobalId = new Dictionary<string, ElementState>(StringComparer.Ordinal);
+            var revitById = new Dictionary<string, ElementState>(StringComparer.Ordinal);
             foreach (var element in model.Model.Elements)
             {
                 string? id = Key(element);
                 if (id != null && !revitByGlobalId.ContainsKey(id)) revitByGlobalId[id] = element;
+                if (!revitById.ContainsKey(element.Id)) revitById[element.Id] = element;
             }
+
+            // an IFC element with a GlobalId unknown to the model and the id of a Revit element in the Tag: a copy the exporter
+            // made of it (measured: the stair repeated by "Multistory Top Level" goes once per level, its parts carrying the
+            // stair's parameters and its railings without the type object)
+            ElementState? CopyOf(ElementState inFile) =>
+                inFile.Attributes.TryGetValue("Tag", out var tag) && tag.Text is { Length: > 0 } text && revitById.TryGetValue(text, out var revit)
+                    ? revit
+                    : null;
 
             var checks = new List<SpecificationCheck>();
             foreach (var check in model.Specifications)
@@ -126,6 +141,15 @@ namespace BIMinFormation.Core.Prevalidation
                         elements.Add(FromIfc(check.Specification, revit, pair.Value, exported.TryGetValue(pair.Key, out var inFile) ? inFile : null, ifc.Schema));
                         info.Decided++;
                     }
+                    else if (exported.TryGetValue(pair.Key, out var copy) && CopyOf(copy) is { } original)
+                    {
+                        // on the Revit element, together with what the original gave (one row per element)
+                        int at = elements.FindIndex(e => e.Element.Id == original.Id);
+                        var merged = FromCopy(check.Specification, original, pair.Value, copy, at >= 0 ? elements[at] : null);
+                        if (at >= 0) elements[at] = merged;
+                        else elements.Add(merged);
+                        info.Copies++;
+                    }
                     else
                     {
                         info.OnlyInIfc++;
@@ -148,6 +172,29 @@ namespace BIMinFormation.Core.Prevalidation
                     ? new RequirementCheck(f, CheckStatus.Pass, label, Quantity(f, inFile, schema))
                     : new RequirementCheck(f, CheckStatus.Fail, label, Tr.T("no IFC: ") + Prevalidator.Describe(failure.Result));
             }).ToList(), fromIfc: true);
+
+        /// <summary>
+        /// The result of an exporter copy on its Revit element: a requirement the copy fails is a failure, with the copy name in
+        /// the reason; the others keep what the element already had (or pass, when the copy is the only one there).
+        /// </summary>
+        private static ElementCheck FromCopy(Specification specification, ElementState revit, ElementResult result, ElementState copy,
+            ElementCheck? existing)
+        {
+            string name = copy.Attributes.TryGetValue("Name", out var value) && value.Text is { Length: > 0 } text ? text : copy.Entity;
+            var requirements = specification.Requirements.Facets.Select(f =>
+            {
+                var failure = result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f));
+                if (failure != null)
+                {
+                    return new RequirementCheck(f, CheckStatus.Fail, Prevalidator.Label(f),
+                        Tr.T("no IFC, na cópia que o exportador faz do elemento (") + name + "): " + Prevalidator.Describe(failure.Result));
+                }
+
+                return existing?.Requirements.FirstOrDefault(r => ReferenceEquals(r.Facet, f))
+                       ?? new RequirementCheck(f, CheckStatus.Pass, Prevalidator.Label(f), null);
+            }).ToList();
+            return new ElementCheck(revit, requirements, fromIfc: true);
+        }
 
         /// <summary>The value of a quantity in the IFC (the exporter calculates it only when exporting): "in the IFC: 12.5".</summary>
         private static string? Quantity(Facet facet, ElementState? inFile, IfcSchemaVersion schema)

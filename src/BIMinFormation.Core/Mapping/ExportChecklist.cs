@@ -59,18 +59,44 @@ namespace BIMinFormation.Core.Mapping
                 items.Add(Tr.T("Revit 2027: os conjuntos do usuário ficam gravados no projeto. O botão Exportar do plugin grava os ")
                           + Tr.T("conjuntos e o modelo de parâmetros da configuração; com o arquivo avulso das Configurações, importe-o na aba ")
                           + Tr.T("de conjuntos de propriedades da exportação e reimporte sempre que gerar o arquivo de novo."));
-                items.Add(Tr.T("Revit 2027: deixe ligados os conjuntos de propriedades comuns do IFC e desligados os conjuntos do ")
-                          + Tr.T("Revit (grupos como \"Cotas\" e \"Fases\" não são pedidos pelas fichas)."));
+                items.Add(Tr.T("Revit 2027: deixe desligados os conjuntos do Revit (grupos como \"Cotas\" e \"Fases\" não são pedidos ")
+                          + Tr.T("pelas fichas)."));
             }
+
+            // "only what the specifications ask for" (project option): the standard sets and properties to keep
+            var requested = profile.ExportOnlyRequested
+                ? ExportSetup.Build(specifications, schema, exporter, null, onlyRequested: true).RequestedSets
+                : null;
+            string Asked(bool quantities) => requested == null
+                ? ""
+                : string.Join("; ", requested.Where(p => p.Key.StartsWith("Qto_", System.StringComparison.Ordinal) == quantities)
+                    .OrderBy(p => p.Key, System.StringComparer.Ordinal)
+                    .Select(p => p.Key + (p.Value == null ? "" : " (" + string.Join(", ", p.Value.OrderBy(n => n, System.StringComparer.Ordinal)) + ")")));
 
             if (origins.Contains(ValueOrigin.ExporterQuantity))
             {
-                items.Add(Tr.T("Marque \"Exportar quantidades base\" (as fichas pedem conjuntos Qto_)."));
+                items.Add(Tr.T("Marque \"Exportar quantidades base\" (as fichas pedem conjuntos Qto_).")
+                          + (requested != null && format == MappingFormat.PerPropertySet
+                              ? Tr.T(" No modelo de parâmetros, deixe marcados só: ") + Asked(quantities: true) + "."
+                              : ""));
             }
 
             if (origins.Contains(ValueOrigin.StandardParameter))
             {
-                items.Add(Tr.T("Marque \"Exportar conjuntos de propriedades comuns do IFC\" (as fichas pedem Psets padrão)."));
+                items.Add(Tr.T("Marque \"Exportar conjuntos de propriedades comuns do IFC\" (as fichas pedem Psets padrão).")
+                          + (requested != null && format == MappingFormat.PerPropertySet
+                              ? Tr.T(" No modelo de parâmetros, deixe marcados só: ") + Asked(quantities: false) + "."
+                              : ""));
+            }
+            else if (profile.ExportOnlyRequested)
+            {
+                items.Add(Tr.T("Desmarque \"Exportar conjuntos de propriedades comuns do IFC\": nenhuma ficha pede Pset padrão e o projeto ")
+                          + Tr.T("exporta só o que as fichas pedem (Configurações)."));
+            }
+
+            if (requested != null && format == MappingFormat.PerPropertySet)
+            {
+                items.Add(Tr.T("O botão Exportar do plugin já grava o modelo de parâmetros assim; à mão, é preciso desmarcar o resto."));
             }
 
             if (origins.Contains(ValueOrigin.CustomParameter) || specifications.Any(s => s.Applicability.Facets.OfType<PropertyFacet>().Any()))

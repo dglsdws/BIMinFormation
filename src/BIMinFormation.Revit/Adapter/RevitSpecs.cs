@@ -12,6 +12,20 @@ namespace BIMinFormation.Revit.Adapter
     /// </summary>
     internal static class RevitSpecs
     {
+        /// <summary>
+        /// Specs whose parameters Revit does not let vary by group instance (measured in 2023 and 2027: SetAllowVaryBetweenGroups
+        /// refuses them; they are the ones that can drive geometry). In a grouped element such a parameter only changes in Edit
+        /// Group, for every copy of the group.
+        /// </summary>
+        private static readonly HashSet<string> FixedInGroups = new HashSet<string>(StringComparer.Ordinal)
+        {
+            SpecTypeId.Length.TypeId, SpecTypeId.Angle.TypeId, SpecTypeId.Number.TypeId, SpecTypeId.Int.Integer.TypeId,
+            SpecTypeId.Boolean.YesNo.TypeId,
+        };
+
+        /// <summary>A parameter of the spec can vary by group instance (see <see cref="FixedInGroups"/>).</summary>
+        public static bool VariesInGroups(ForgeTypeId spec) => !FixedInGroups.Contains(spec.TypeId);
+
         private static readonly Dictionary<string, ForgeTypeId> SiUnits = new Dictionary<string, ForgeTypeId>(StringComparer.Ordinal);
 
         static RevitSpecs()

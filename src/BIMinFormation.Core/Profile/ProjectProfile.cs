@@ -53,6 +53,13 @@ namespace BIMinFormation.Core.Profile
         /// <summary>Category of the element where the link was made (e.g. <c>OST_Roofs</c>): where to look up the parameter name.</summary>
         [DataMember(Name = "category", Order = 7, EmitDefaultValue = false)]
         public string? Category { get; set; }
+
+        /// <summary>
+        /// Specification the link is limited to (elements of that specification only, whatever the entity); <c>null</c> = by
+        /// entity or general. Such a link is always copied to the plugin parameter (the exporter separates by entity only).
+        /// </summary>
+        [DataMember(Name = "specification", Order = 8, EmitDefaultValue = false)]
+        public string? Specification { get; set; }
     }
 
     /// <summary>Changes the Revit spec used for an exporter type (e.g. Power → HvacPower).</summary>
@@ -151,11 +158,16 @@ namespace BIMinFormation.Core.Profile
         public bool IsTypeProperty(string propertySet, string property) =>
             TypeProperties.Contains(Key(propertySet, property));
 
-        /// <summary>Link of the property for the entity: the entity-specific one, otherwise the general one.</summary>
-        public ParameterMapping? Link(string propertySet, string property, string? entity = null) =>
-            (entity == null ? null : Mappings.FirstOrDefault(m => m.PropertySet == propertySet && m.Property == property
-                                                                   && string.Equals(m.Entity, entity, StringComparison.OrdinalIgnoreCase)))
-            ?? Mappings.FirstOrDefault(m => m.PropertySet == propertySet && m.Property == property && m.Entity == null);
+        /// <summary>
+        /// Link of the property: the one of one of the element's specifications, otherwise the entity-specific one, otherwise
+        /// the general one. Without <paramref name="specifications"/> only entity and general links count (the exporter mapping).
+        /// </summary>
+        public ParameterMapping? Link(string propertySet, string property, string? entity = null, IEnumerable<string>? specifications = null) =>
+            (specifications == null ? null : Mappings.FirstOrDefault(m => m.PropertySet == propertySet && m.Property == property
+                                                                         && m.Specification != null && specifications.Contains(m.Specification)))
+            ?? (entity == null ? null : Mappings.FirstOrDefault(m => m.PropertySet == propertySet && m.Property == property && m.Specification == null
+                                                                      && string.Equals(m.Entity, entity, StringComparison.OrdinalIgnoreCase)))
+            ?? Mappings.FirstOrDefault(m => m.PropertySet == propertySet && m.Property == property && m.Entity == null && m.Specification == null);
 
         /// <summary>Revit parameter the exporter reads for the property; <c>null</c> = plugin parameter.</summary>
         public string? MappedParameter(string propertySet, string property, string? entity = null)
@@ -164,12 +176,17 @@ namespace BIMinFormation.Core.Profile
             return link == null || link.IsDerived ? null : link.Parameter;
         }
 
-        /// <summary>Creates, changes or (with a null <paramref name="parameter"/>) removes the link.</summary>
+        /// <summary>
+        /// Creates, changes or (with a null <paramref name="parameter"/>) removes the link of the scope: a specification, an
+        /// entity, or general (both null).
+        /// </summary>
         public void SetLink(string propertySet, string property, string? entity, string? parameter, string? builtIn = null,
-            string? sharedGuid = null, string? category = null)
+            string? sharedGuid = null, string? category = null, string? specification = null)
         {
+            if (specification != null) entity = null;
             Mappings.RemoveAll(m => m.PropertySet == propertySet && m.Property == property
-                                    && string.Equals(m.Entity, entity, StringComparison.OrdinalIgnoreCase));
+                                    && string.Equals(m.Entity, entity, StringComparison.OrdinalIgnoreCase)
+                                    && string.Equals(m.Specification, specification, StringComparison.Ordinal));
             if (!string.IsNullOrEmpty(parameter))
             {
                 Mappings.Add(new ParameterMapping
@@ -181,8 +198,38 @@ namespace BIMinFormation.Core.Profile
                     BuiltIn = builtIn,
                     SharedGuid = sharedGuid,
                     Category = category,
+                    Specification = specification,
                 });
             }
+        }
+
+        /// <summary>
+        /// The folder and the active files for <c>.ids</c> files picked one by one: the deepest folder they share (so the list
+        /// shows them with the other files around, unchecked) and the files relative to it; a file on another drive keeps its
+        /// full path.
+        /// </summary>
+        public static (string Folder, List<string> Files) FromPickedFiles(IReadOnlyList<string> files)
+        {
+            if (files.Count == 0) throw new ArgumentException("no files", nameof(files));
+            var folders = files.Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!.TrimEnd(Path.DirectorySeparatorChar)
+                .Split(Path.DirectorySeparatorChar)).ToList();
+            int shared = folders[0].Length;
+            foreach (var parts in folders.Skip(1))
+            {
+                int i = 0;
+                while (i < shared && i < parts.Length && string.Equals(parts[i], folders[0][i], StringComparison.OrdinalIgnoreCase)) i++;
+                shared = i;
+            }
+
+            string folder = shared == 0
+                ? Path.GetDirectoryName(Path.GetFullPath(files[0]))!
+                : string.Join(Path.DirectorySeparatorChar.ToString(), folders[0].Take(shared));
+            if (folder.EndsWith(":", StringComparison.Ordinal)) folder += Path.DirectorySeparatorChar; // the drive root
+            string prefix = folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var relative = files.Select(f => Path.GetFullPath(f))
+                .Select(f => f.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? f.Substring(prefix.Length) : f)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return (folder, relative);
         }
 
         /// <summary>Full paths of the active <c>.ids</c> files (without checking that they exist).</summary>

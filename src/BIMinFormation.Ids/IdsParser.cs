@@ -87,6 +87,21 @@ namespace BIMinFormation.Ids
                 return new IdsReadResult(null, context.Diagnostics);
             }
 
+            // IDS 1.0 is declared by the schema location (as the official audit reads it); an older file (0.9.x, e.g. BIM.permit
+            // exports) has other rules (property name, entity case) and the official tool does not audit it
+            string? location = (string?)root.Attribute(XNamespace.Get("http://www.w3.org/2001/XMLSchema-instance") + "schemaLocation");
+            if (location == null || !location.Contains("/IDS/1.0/"))
+            {
+                string? version = root.Element(Ids + "info")?.Element(Ids + "version")?.Value;
+                bool older = !string.IsNullOrWhiteSpace(version) && version!.Trim().StartsWith("0.", StringComparison.Ordinal);
+                context.Error(DiagnosticCodes.VersionNotRecognized, older
+                    ? Tr.T("Arquivo IDS ") + version!.Trim() + Tr.T(", anterior à 1.0: tem outras regras (nome da propriedade, entidade em minúsculas…), ")
+                      + Tr.T("e a auditoria da buildingSMART não o lê. O plugin lê como IDS 1.0; peça a versão 1.0 ao autor.")
+                    : Tr.T("O arquivo não declara a versão do IDS (falta xsi:schemaLocation com .../IDS/1.0/ids.xsd): a auditoria da ")
+                      + Tr.T("buildingSMART recusa (versão não reconhecida). O plugin lê como IDS 1.0."),
+                    LineOf(root));
+            }
+
             IdsInfo info = ReadInfo(root.Element(Ids + "info"), context);
             var specifications = new List<Specification>();
             XElement? specsElement = root.Element(Ids + "specifications");

@@ -83,12 +83,25 @@ namespace BIMinFormation.Revit.Services
                       + Tr.T(" para ") + element.Entity + " (" + other.Specification + Tr.T("), e esta ficha pede ") + type;
             }
 
+            // a standard set that does not apply to the entity and predefined type of the element: the exporter does not write it
+            string? NotApplicable(Rules.ElementState element, Facet facet)
+            {
+                if (!(facet is PropertyFacet { PropertySet: SimpleValue set }) || !set.Text.StartsWith("Pset_", System.StringComparison.Ordinal)) return null;
+                if (Adapter.ModelReader.PsetApplies(context.SchemaCatalog, set.Text, element.Entity, element.PredefinedType)) return null;
+                var template = context.SchemaCatalog.PropertySet(set.Text)!;
+                return Tr.T("o exportador só escreve ") + set.Text + Tr.T(" em ") + string.Join(", ", template.ApplicableEntities.Take(4))
+                       + (template.ApplicableEntities.Count > 4 ? "…" : "") + Tr.T("; este elemento é ") + element.Entity
+                       + (element.PredefinedType != null ? "/" + element.PredefinedType : "") + Tr.T(" (a ficha pede conjuntos de outro tipo)");
+            }
+
             var checks = result.Specifications.Select(s => new SpecificationCheck(s.Specification, s.Elements.Select(e =>
             {
                 var requirements = e.Requirements.Select(r =>
                 {
                     if (r.Status == CheckStatus.Pass) return r;
-                    string? conflict = Conflict(e.Element, r.Facet);
+                    string? conflict = Conflict(e.Element, r.Facet) ?? NotApplicable(e.Element, r.Facet)
+                                       ?? (r.Facet is PropertyFacet { PropertySet: SimpleValue qto, BaseName: SimpleValue quantity }
+                                           ? context.DroppedWeight(e.Element.Entity, qto.Text, quantity.Text) : null);
                     return conflict == null ? r : new RequirementCheck(r.Facet, CheckStatus.Fail, r.Label, conflict);
                 }).ToList();
                 return new ElementCheck(e.Element, requirements, e.FromIfc);

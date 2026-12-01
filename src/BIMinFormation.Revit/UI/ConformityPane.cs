@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -43,8 +42,13 @@ namespace BIMinFormation.Revit.UI
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(WpfColor.FromRgb(120, 120, 120)),
             Margin = new Thickness(0, 4, 0, 0),
-            Text = Tr.T("Atualiza alguns segundos depois de cada alteração. Duplo clique abre a pré-validação na ficha."),
         };
+
+        private readonly GridViewColumn _nameColumn = Column(nameof(ConformityRow.Name), 190);
+        private readonly GridViewColumn _okColumn = Column(nameof(ConformityRow.OkText), 60);
+        private readonly GridViewColumn _failedColumn = Column(nameof(ConformityRow.Failed), 52);
+        private readonly GridViewColumn _toCheckColumn = Column(nameof(ConformityRow.ToCheck), 64);
+        private readonly WpfButton _open = new WpfButton { Padding = new Thickness(8, 2, 8, 2) };
 
         /// <summary>Request to open the pre-validation (chosen specification, or <c>null</c>); handled in Revit Idling.</summary>
         public event Action<string?>? OpenRequested;
@@ -55,18 +59,14 @@ namespace BIMinFormation.Revit.UI
         public ConformityPane()
         {
             var view = new GridView();
-            view.Columns.Add(Column(Tr.T("Ficha"), nameof(ConformityRow.Name), 190));
-            view.Columns.Add(Column(Tr.T("Ok"), nameof(ConformityRow.OkText), 60));
-            view.Columns.Add(Column(Tr.T("Falham"), nameof(ConformityRow.Failed), 52));
-            view.Columns.Add(Column("A conferir", nameof(ConformityRow.ToCheck), 64));
+            foreach (var column in new[] { _nameColumn, _okColumn, _failedColumn, _toCheckColumn }) view.Columns.Add(column);
             _list.View = view;
             _list.MouseDoubleClick += (s, e) => OpenRequested?.Invoke((_list.SelectedItem as ConformityRow)?.Name);
 
             // no Refresh button: the panel follows the model changes by itself (PaneController)
-            var open = new WpfButton { Content = Tr.T("Abrir pré-validação"), Padding = new Thickness(8, 2, 8, 2) };
-            open.Click += (s, e) => OpenRequested?.Invoke((_list.SelectedItem as ConformityRow)?.Name);
+            _open.Click += (s, e) => OpenRequested?.Invoke((_list.SelectedItem as ConformityRow)?.Name);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-            buttons.Children.Add(open);
+            buttons.Children.Add(_open);
 
             var root = new DockPanel { Margin = new Thickness(8), LastChildFill = true };
             foreach (var top in new UIElement[] { _title, _summary, _progress })
@@ -81,11 +81,27 @@ namespace BIMinFormation.Revit.UI
             root.Children.Add(_note);
             root.Children.Add(_list);
             Content = root;
+            ApplyLanguage();
             Show("BIMinFormation", null, Tr.T("Abra um projeto com o perfil configurado."));
         }
 
-        private static GridViewColumn Column(string header, string path, double width) =>
-            new GridViewColumn { Header = header, Width = width, DisplayMemberBinding = new System.Windows.Data.Binding(path) };
+        /// <summary>
+        /// Fixed texts in the current language: the panel is built once, at Revit start, and the language can change in
+        /// Settings (the rows and the summary follow on the next refresh; the pane title is registered with Revit and stays).
+        /// </summary>
+        public void ApplyLanguage()
+        {
+            _nameColumn.Header = Tr.T("Ficha");
+            _okColumn.Header = Tr.T("Ok");
+            _failedColumn.Header = Tr.T("Falham");
+            _toCheckColumn.Header = Tr.T("A conferir");
+            _open.Content = Tr.T("Abrir pré-validação");
+            _note.Text = Tr.T("Atualiza alguns segundos depois de cada alteração. Duplo clique abre a pré-validação na ficha.");
+            _list.Items.Refresh(); // "x de y"
+        }
+
+        private static GridViewColumn Column(string path, double width) =>
+            new GridViewColumn { Width = width, DisplayMemberBinding = new System.Windows.Data.Binding(path) };
 
         public void SetupDockablePane(DockablePaneProviderData data)
         {

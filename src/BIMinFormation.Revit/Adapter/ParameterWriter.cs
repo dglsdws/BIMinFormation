@@ -8,7 +8,6 @@ using Autodesk.Revit.DB;
 using BIMinFormation.Core.Classification;
 using BIMinFormation.Core.Fill;
 using BIMinFormation.Exporter;
-using BIMinFormation.Rules;
 using BIMinFormation.Ids;
 
 namespace BIMinFormation.Revit.Adapter
@@ -114,6 +113,7 @@ namespace BIMinFormation.Revit.Adapter
 
             if (!changed)
             {
+                AllowVaryBetweenGroups(definition, request);
                 return;
             }
 
@@ -127,6 +127,55 @@ namespace BIMinFormation.Revit.Adapter
             else
             {
                 map.ReInsert(definition, binding, GroupTypeId.Ifc);
+            }
+
+            AllowVaryBetweenGroups(definition, request);
+        }
+
+        /// <summary>
+        /// A grouped element only takes a value of its own in a parameter that varies by group instance: otherwise Revit
+        /// refuses the change when the transaction ends ("changes to groups are only allowed in group edit mode"). Makes the
+        /// parameter vary, or refuses the write with the reason (length, angle, number, integer and yes/no cannot vary).
+        /// </summary>
+        private static void AllowValueInGroup(Element element, Parameter parameter, string parameterName)
+        {
+            if (element.GroupId == ElementId.InvalidElementId || !(parameter.Definition is InternalDefinition definition)
+                || definition.VariesAcrossGroups)
+            {
+                return;
+            }
+
+            try
+            {
+                definition.SetAllowVaryBetweenGroups(element.Document, true);
+                Log.Info("Parameter now varies by group instance: " + parameterName);
+            }
+            catch (Exception exception) when (exception is Autodesk.Revit.Exceptions.InvalidOperationException
+                                                  || exception is Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                throw new InvalidOperationException(Tr.T("Parâmetro '") + parameterName + Tr.T("' não pode ter valor próprio em cada cópia do grupo: ")
+                                                    + Tr.T("preencha em Editar grupo ou desagrupe o elemento"));
+            }
+        }
+
+        /// <summary>
+        /// Instance parameters of the plugin may vary by group instance: elements in model groups (a stair, repeated rooms)
+        /// get their own value, and a group copy does not take the value of another. Without it the parameter is read-only
+        /// in grouped elements and the value is the same in every copy of the group.
+        /// </summary>
+        private void AllowVaryBetweenGroups(ExternalDefinition definition, ParameterRequest request)
+        {
+            if (request.IsType) return;
+            var internalDefinition = SharedParameterElement.Lookup(_document, definition.GUID)?.GetDefinition();
+            if (internalDefinition == null || internalDefinition.VariesAcrossGroups) return;
+            try
+            {
+                internalDefinition.SetAllowVaryBetweenGroups(_document, true);
+            }
+            catch (Exception exception) when (exception is Autodesk.Revit.Exceptions.InvalidOperationException
+                                                  || exception is Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                Log.Info("Vary between groups refused for " + request.Name + ": " + exception.Message);
             }
         }
 
@@ -182,6 +231,7 @@ namespace BIMinFormation.Revit.Adapter
                 throw new InvalidOperationException(Tr.T("Parâmetro '") + parameterName + Tr.T("' não existe em ") + element.Id);
             }
 
+            AllowValueInGroup(element, parameter, parameterName);
             if (parameter.IsReadOnly)
             {
                 throw new InvalidOperationException(Tr.T("Parâmetro '") + parameterName + Tr.T("' é somente leitura em ") + element.Id);
@@ -216,23 +266,30 @@ namespace BIMinFormation.Revit.Adapter
         /// <c>IFC_EXPORT_PREDEFINEDTYPE</c>), <c>IfcObjectType</c> in the fallback and the identity properties. The identity
         /// parameters must exist (see <see cref="Ensure"/>).
         /// </summary>
-        public int Apply(Element element, ClassificationAction action, Func<IdentityWrite, ParameterRequest>? identity = null)
+        /// <param name="entityOnType">Entity and predefined type on the element type (an element of a model group, see
+        /// ClassificationService); the element itself keeps them empty.</param>
+        public int Apply(Element element, ClassificationAction action, Func<IdentityWrite, ParameterRequest>? identity = null, bool entityOnType = false)
         {
             if (!action.CanApply || action.NeedsPredefinedChoice)
             {
-                throw new InvalidOperationException(Tr.T("A ficha ") + action.Specification.Name + Tr.T(" não pode ser aplicada: ")
+                throw new InvalidOperationException(Tr.T("A ficha ") + action.Label + Tr.T(" não pode ser aplicada: ")
                                                     + string.Join(" ", action.Problems));
             }
 
             int changes = 0;
+            var type = entityOnType ? element.Document.GetElement(element.GetTypeId()) : null;
             if (action.ExportAs != null)
             {
-                changes += SetBuiltIn(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS, action.ExportAs);
+                changes += type != null
+                    ? SetBuiltIn(type, BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS, action.ExportAs)
+                    : SetBuiltIn(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS, action.ExportAs);
             }
 
             if (action.PredefinedType != null)
             {
-                changes += SetBuiltIn(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE, action.PredefinedType);
+                changes += type != null
+                    ? SetBuiltIn(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE, action.PredefinedType)
+                    : SetBuiltIn(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE, action.PredefinedType);
             }
 
             if (action.ObjectType != null)
@@ -255,12 +312,31 @@ namespace BIMinFormation.Revit.Adapter
                 }
             }
 
+            // one parameter per system: the one that already holds the system, else the first free one
             foreach (string code in action.ClassificationCodes)
             {
-                changes += Set(element, "ClassificationCode", code);
+                changes += Set(element, ClassificationSlot(element, ClassificationAction.SystemOf(code)), code);
             }
 
             return changes;
+        }
+
+        /// <summary>
+        /// The ClassificationCode parameter for the system: the one that already holds it, else the first free one
+        /// (ClassificationCode, ClassificationCode(2)…), else the first.
+        /// </summary>
+        public static string ClassificationSlot(Element element, string? system)
+        {
+            var names = new[] { "ClassificationCode" }.Concat(Enumerable.Range(2, 9).Select(i => "ClassificationCode(" + i + ")")).ToList();
+            string? Value(string name) => element.LookupParameter(name)?.AsString() is { Length: > 0 } text ? text : null;
+            if (system != null)
+            {
+                string prefix = "[" + system + "]";
+                string? holding = names.FirstOrDefault(n => Value(n)?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true);
+                if (holding != null) return holding;
+            }
+
+            return names.FirstOrDefault(n => Value(n) == null) ?? names[0];
         }
 
         /// <summary>
@@ -272,8 +348,11 @@ namespace BIMinFormation.Revit.Adapter
         public int Clear(Element element, ClassificationAction action, Func<IdentityWrite, ParameterRequest>? identity = null)
         {
             int changes = 0;
-            if (action.ExportAs != null) changes += ClearIf(element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS), action.ExportAs);
-            if (action.PredefinedType != null) changes += ClearIf(element.get_Parameter(BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE), action.PredefinedType);
+            // in an element of a model group the entity stays (Revit only changes it in Edit Group); the identity goes
+            var exportAs = element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS);
+            var predefined = element.get_Parameter(BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE);
+            if (action.ExportAs != null && !FixedInGroup(element, exportAs)) changes += ClearIf(exportAs, action.ExportAs);
+            if (action.PredefinedType != null && !FixedInGroup(element, predefined)) changes += ClearIf(predefined, action.PredefinedType);
             if (action.ObjectType != null) changes += ClearIf(element.LookupParameter("IfcObjectType"), action.ObjectType);
             foreach (var write in action.Properties)
             {
@@ -314,8 +393,22 @@ namespace BIMinFormation.Revit.Adapter
             var parameter = element.get_Parameter(id)
                 ?? throw new InvalidOperationException(Tr.T("Parâmetro ") + id + Tr.T(" não existe em ") + element.Id);
             if (parameter.AsString() == value) return 0;
+            if (FixedInGroup(element, parameter))
+            {
+                throw new InvalidOperationException(Tr.T("elemento de grupo: o Revit só muda ") + parameter.Definition.Name
+                                                    + Tr.T(" em Editar grupo (vale para todas as cópias)"));
+            }
+
             parameter.Set(value);
             return 1;
         }
+
+        /// <summary>
+        /// The parameter of an element of a model group cannot take a value of its own (it does not vary by group instance):
+        /// Revit refuses the change when the transaction ends and undoes the whole transaction.
+        /// </summary>
+        public static bool FixedInGroup(Element element, Parameter? parameter) =>
+            element.GroupId != ElementId.InvalidElementId && parameter != null
+            && !(parameter.Definition is InternalDefinition definition && definition.VariesAcrossGroups);
     }
 }

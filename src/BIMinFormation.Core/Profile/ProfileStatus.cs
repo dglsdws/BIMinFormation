@@ -123,6 +123,7 @@ namespace BIMinFormation.Core.Profile
 
             string summary = library.Documents.Count + Tr.T(" arquivo(s), ") + library.Specifications.Count + Tr.T(" ficha(s)")
                              + (schema != null ? ", " + Name(schema.Value) : "")
+                             + (errors > 0 ? ", " + errors + Tr.T(" erro(s)") : "")
                              + (warnings > 0 ? ", " + warnings + Tr.T(" aviso(s)") : "") + ".";
             var level = missing.Count > 0 || errors > 0 || messages.Count > 0 ? StatusLevel.Warning : StatusLevel.Ok;
             return new ProfileStatus(level, summary, messages, library, schema);

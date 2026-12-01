@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BIMinFormation.Ids;
 
 namespace BIMinFormation.Exporter
@@ -70,10 +71,11 @@ namespace BIMinFormation.Exporter
 
         /// <summary>
         /// Results already computed per facet (the origin depends only on the facet and the catalogs): Fill In Parameters and
-        /// the pre-validation ask about the same facet for every element.
+        /// the pre-validation ask about the same facet for every element. The language is part of the key: the detail is text
+        /// and the language can change in Settings while Revit is open.
         /// </summary>
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Facet, Dictionary<(IfcSchemaCatalog, ExporterCatalog), OriginResult>> Known =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<Facet, Dictionary<(IfcSchemaCatalog, ExporterCatalog), OriginResult>>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Facet, Dictionary<(IfcSchemaCatalog, ExporterCatalog, string), OriginResult>> Known =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Facet, Dictionary<(IfcSchemaCatalog, ExporterCatalog, string), OriginResult>>();
 
         /// <summary>
         /// Standard quantity the Revit exporter does not calculate: the weights (<c>IFCMASSMEASURE</c>: <c>NetWeight</c>,
@@ -105,18 +107,42 @@ namespace BIMinFormation.Exporter
 
         private static bool IsWeight(string? dataType) => string.Equals(dataType, "IFCMASSMEASURE", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// A weight given in the Qto parameter that the exporter leaves out: measured in Revit 2027 (column, beam and brace, with
+        /// the weight asked alone and with the quantities the exporter calculates), the column Qto_ColumnBaseQuantities is built
+        /// from what the exporter calculates when the specifications ask any of it (Length, CrossSectionArea, NetVolume…), and
+        /// then the given NetWeight/GrossWeight does not come out (BIM PR PILAR asks both; Snowdon Towers sample); asked alone,
+        /// it comes out. A beam keeps it in both cases. <paramref name="askedInSet"/>: the properties of the set the
+        /// specifications in use ask (the 2027 parameter template is per set for the whole model). The reason, or <c>null</c>.
+        /// </summary>
+        public static string? DropsGivenWeight(ExporterCatalog exporter, string? entity, string propertySet, string property, IEnumerable<string> askedInSet)
+        {
+            if (exporter.Year < 2027 || !string.Equals(entity, "IfcColumn", StringComparison.OrdinalIgnoreCase)
+                || propertySet != "Qto_ColumnBaseQuantities" || !property.EndsWith("Weight", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var calculated = askedInSet.Where(p => !p.EndsWith("Weight", StringComparison.Ordinal)).Distinct().ToList();
+            return calculated.Count == 0
+                ? null
+                : Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" monta Qto_ColumnBaseQuantities do pilar com o que ele calcula (")
+                  + string.Join(", ", calculated) + Tr.T(", também pedidos) e deixa de fora o peso dado no parâmetro: este peso não sai no IFC");
+        }
+
         public static OriginResult Classify(Facet facet, IfcSchemaCatalog schema, ExporterCatalog exporter)
         {
             var known = Known.GetOrCreateValue(facet);
+            var key = (schema, exporter, Tr.Language);
             lock (known)
             {
-                if (known.TryGetValue((schema, exporter), out var cached)) return cached;
+                if (known.TryGetValue(key, out var cached)) return cached;
             }
 
             var result = Compute(facet, schema, exporter);
             lock (known)
             {
-                known[(schema, exporter)] = result;
+                known[key] = result;
             }
 
             return result;

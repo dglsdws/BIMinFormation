@@ -5,7 +5,6 @@ using Autodesk.Revit.DB;
 using BIMinFormation.Core.Mapping;
 using BIMinFormation.Core.Profile;
 using BIMinFormation.Revit.Adapter;
-using BIMinFormation.Revit.Commands;
 using BIMinFormation.Ids;
 
 namespace BIMinFormation.Revit.Services
@@ -33,8 +32,8 @@ namespace BIMinFormation.Revit.Services
         {
             // the material and, in 2027, the links (copied to the plugin parameter)
             // and the quantity links (copied to the Qto parameter the exporter reads)
-            if (!context.Profile.Mappings.Any(m => m.IsDerived || context.Format == MappingFormat.PerPropertySet
-                                                   || m.PropertySet.StartsWith("Qto_", StringComparison.Ordinal))) return 0;
+            // any link may be a copy (2027, quantities, entities tied by subtype in 2023–2026): Fill In Parameters decides
+            if (context.Profile.Mappings.Count == 0) return 0;
             var rows = FillService.BuildRows(document, context);
             foreach (var cell in rows.SelectMany(r => r.Cells).Where(c => !c.Derived))
             {
@@ -57,6 +56,28 @@ namespace BIMinFormation.Revit.Services
         internal static string? ActualName(Document document, MappedProperty property) =>
             property.ParameterGuid == null ? null : SharedParameterElement.Lookup(document, property.ParameterGuid.Value)?.Name;
 
+        /// <summary>
+        /// Stairs the exporter repeats on several levels ("Multistory Top Level", or multistory stairs). Measured in Revit 2026
+        /// and 2027 (StairsSuite, and the Snowdon Towers sample): each extra level is a copy ("name:2") with GlobalIds of its own
+        /// and the element id in the Tag; the copies of the stair, its runs and its railings come out without the type object
+        /// (2027 also without the predefined type of the stair and the railings), and the parts (stringers) with the parameters
+        /// of the stair, its EOI included. Nothing written on the elements reaches the copies (IfcExportAs with the predefined
+        /// type neither); one stair per level does.
+        /// </summary>
+        public static string? MultistoryWarning(Document document)
+        {
+            int count = new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Architecture.Stairs))
+                .Cast<Autodesk.Revit.DB.Architecture.Stairs>()
+                .Count(s => s.NumberOfStories > 1 || s.MultistoryStairsId != ElementId.InvalidElementId);
+            bool predefined = typeof(Document).Assembly.GetName().Version!.Major >= 27;
+            return count == 0
+                ? null
+                : count + Tr.T(" escada(s) de vários pavimentos: o exportador do Revit repete a escada em cada pavimento, e as cópias ")
+                  + (predefined ? Tr.T("saem sem tipo predefinido nem objeto de tipo (os guarda-corpos também)") : Tr.T("saem sem objeto de tipo (os guarda-corpos também)"))
+                  + Tr.T(", com as peças (longarinas) levando os parâmetros e o EOI da escada. Para o IFC atender às fichas, modele uma ")
+                  + Tr.T("escada por pavimento.");
+        }
+
         public static ExportSetup Prepare(Document document, PluginContext context, string? propertySetsPath = null)
         {
             context = SpecificationUse.Refresh(document, context); // the mapping covers the specifications in use now
@@ -72,6 +93,7 @@ namespace BIMinFormation.Revit.Services
 
             var setup = ExportSetup.Build(specifications, context.Schema, context.Exporter, path, context.Profile.ExportOnlyRequested);
             setup.MappingWarnings.AddRange(file.Warnings);
+            if (MultistoryWarning(document) is { } stairs) setup.MappingWarnings.Add(stairs);
             if (!setup.CanExport) return setup;
 
             RefreshDerived(document, context);

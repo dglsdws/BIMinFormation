@@ -57,12 +57,100 @@ namespace BIMinFormation.Revit.Adapter
             [BuiltInCategory.OST_CableTray] = "IfcCableCarrierSegment",
             [BuiltInCategory.OST_Conduit] = "IfcCableCarrierSegment",
             [BuiltInCategory.OST_LightingFixtures] = "IfcLightFixture",
-            [BuiltInCategory.OST_PlumbingFixtures] = "IfcSanitaryTerminal",
             [BuiltInCategory.OST_Rooms] = "IfcSpace",
+            // stair parts, measured in Revit 2023 to 2027: they go out inside the IfcStair (runs, landings, supports)
+            [(BuiltInCategory)(-2000919)] = "IfcStairFlight", // runs
+            [(BuiltInCategory)(-2000920)] = "IfcSlab", // landings (LANDING)
+            [(BuiltInCategory)(-2000123)] = "IfcMember", // supports (STRINGER)
 #if REVIT2025_OR_GREATER
             [BuiltInCategory.OST_Toposolid] = "IfcGeographicElement", // checked: 2025 to 2027 export it so; the site stays on Project Information
 #endif
         };
+
+        /// <summary>Predefined type the exporter gives to a category without IfcExportAs (measured in Revit 2027).</summary>
+        private static readonly Dictionary<long, string> CategoryPredefined = new Dictionary<long, string>
+        {
+            [-2000920] = "LANDING", // stair landing (IfcSlab)
+            [-2000123] = "STRINGER", // stair support (IfcMember)
+        };
+
+        /// <summary>
+        /// The exporter category mapping (<c>exportlayers-ifc-IAI.txt</c>, installed with Revit in ProgramData): category id
+        /// → IFC class and predefined type, for the categories the exporter does not handle in its own code. Measured in Revit
+        /// 2023 to 2027: fire alarm devices go out as IfcAlarm, data devices as IfcElectricAppliance, sprinklers as
+        /// IfcFireSuppressionTerminal, plumbing fixtures as IfcFlowTerminal, mechanical equipment as proxy, as the file says.
+        /// </summary>
+        private static Dictionary<string, (string Entity, string? Predefined)>? _exporterCategories;
+
+        /// <summary>
+        /// The category mapping by category id or, in files without the id column (Revit 2023), by the category name in the
+        /// language of Revit.
+        /// </summary>
+        private static bool FromExporterFile(Element element, out (string Entity, string? Predefined) mapped)
+        {
+            var map = ExporterCategories(element.Document);
+            mapped = default;
+            return element.Category != null
+                   && (map.TryGetValue("#" + element.Category.Id.IdValue(), out mapped) || map.TryGetValue(element.Category.Name, out mapped));
+        }
+
+        private static Dictionary<string, (string Entity, string? Predefined)> ExporterCategories(Document document)
+        {
+            if (_exporterCategories != null) return _exporterCategories;
+            var map = new Dictionary<string, (string, string?)>(StringComparer.Ordinal);
+            try
+            {
+                string file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Autodesk",
+                    "RVT " + document.Application.VersionNumber, "exportlayers-ifc-IAI.txt");
+                if (System.IO.File.Exists(file))
+                {
+                    foreach (string line in System.IO.File.ReadAllLines(file))
+                    {
+                        if (line.StartsWith("#", StringComparison.Ordinal)) continue;
+                        var fields = line.Split('\t');
+                        // category, subcategory, class, type, ..., id: only whole categories with a class
+                        if (fields.Length < 3 || fields[1].Length > 0 || fields[2].Trim().Length == 0) continue;
+                        string? id = long.TryParse(fields[fields.Length - 1].Trim(), out long number) ? "#" + number : null;
+                        string entity = fields[2].Trim();
+                        if (entity.StartsWith("IFC", StringComparison.Ordinal) && entity.Length > 3 && char.IsUpper(entity[3]))
+                        {
+                            entity = "Ifc" + entity.Substring(3); // IFCCableCarrierSegment as written in some lines
+                        }
+
+                        if (entity.EndsWith("Type", StringComparison.OrdinalIgnoreCase)) entity = entity.Substring(0, entity.Length - 4);
+                        string? predefined = fields.Length > 3 && fields[3].Trim().Length > 0 ? fields[3].Trim() : null;
+                        if (id != null) map[id] = (entity, predefined);
+                        map[fields[0].Trim()] = (entity, predefined);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+            {
+                Log.Info("Exporter category mapping not read: " + ex.Message);
+            }
+
+            return _exporterCategories = map;
+        }
+
+        /// <summary>Predefined type the exporter gives without IfcExportAs: stair parts, run style, or the category mapping.</summary>
+        private static string? DefaultPredefined(Element element)
+        {
+            if (element is Autodesk.Revit.DB.Architecture.StairsRun run)
+            {
+                switch (run.StairsRunStyle)
+                {
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Straight: return "STRAIGHT";
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Winder: return "WINDER";
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Spiral: return "SPIRAL";
+                    default: return null;
+                }
+            }
+
+            long category = element.Category?.Id.IdValue() ?? 0;
+            if (CategoryPredefined.TryGetValue(category, out string? predefined)) return predefined;
+            return CategoryEntities.ContainsKey((BuiltInCategory)category) ? null
+                : FromExporterFile(element, out var mapped) ? mapped.Predefined : null;
+        }
 
         /// <summary>Suffix of the state id of <c>IfcProject</c>, read from Project Information like <c>IfcBuilding</c>.</summary>
         public const string ProjectSuffix = "#IfcProject";
@@ -93,12 +181,17 @@ namespace BIMinFormation.Revit.Adapter
         /// the element's entity (the same property may have parameters of different types).
         /// </param>
         /// <param name="schema">Schema of the export: entity hierarchy for what the exporter drops (see <see cref="DropsPredefinedType"/>).</param>
-        public ModelReader(Func<string, string, string?>? dataTypeOf = null, ExportMapping? mapping = null, IfcSchemaCatalog? schema = null)
+        /// <param name="droppedValue">Why a value given in a parameter does not reach the IFC (entity, set, property); read as missing.</param>
+        public ModelReader(Func<string, string, string?>? dataTypeOf = null, ExportMapping? mapping = null, IfcSchemaCatalog? schema = null,
+            Func<string?, string, string, string?>? droppedValue = null)
         {
             _dataTypeOf = dataTypeOf ?? ((s, p) => null);
             _mapping = mapping;
             _schema = schema;
+            _droppedValue = droppedValue;
         }
+
+        private readonly Func<string?, string, string, string?>? _droppedValue;
 
         /// <summary>
         /// The exporter does not write the predefined type: measured in Revit 2027 (IFC 4.3), an element without a type (a
@@ -110,9 +203,38 @@ namespace BIMinFormation.Revit.Adapter
             && (schema.IsSubtypeOf(entity, "IfcDistributionElement") || schema.IsSubtypeOf(entity, "IfcFeatureElement"));
 
         /// <summary>
+        /// The standard set applies to an element of this entity and predefined type, by the applicable entities of the set
+        /// template (e.g. <c>Pset_SanitaryTerminalTypeSink</c>: <c>IfcSanitaryTerminal/SINK</c>). The exporter writes a
+        /// standard set only where it applies (measured in Revit 2026 and 2027: a bidet does not get the sink set, a bend does
+        /// not get <c>Pset_FittingJunction</c>, a light sensor does not get the rain sensor set). A set without template
+        /// entities (or not in the schema) applies.
+        /// </summary>
+        public static bool PsetApplies(IfcSchemaCatalog schema, string propertySet, string? entity, string? predefined) =>
+            schema.PropertySetApplies(propertySet, entity, predefined);
+
+        /// <summary>
+        /// Predefined values the exporter does not write (measured in Revit 2026 and 2027, IFC 4.3, every entity and predefined
+        /// type the BIM PR specifications ask for, on a family with a type): the door values that only IFC 4.3 has, BOOM_BARRIER
+        /// and TURNSTILE, come out empty whatever the way they are given (instance, type, ExportAs "IfcDoor.BOOM_BARRIER");
+        /// IfcSlab APPROACH_SLAB and SIDEWALK come out as FLOOR (instance, type or both; Snowdon Towers sample, hardscape as
+        /// SIDEWALK); in 2027 IfcSurfaceFeature PAVEMENTSURFACEMARKING comes out empty. They are written as USERDEFINED with
+        /// the name, which the IDS accepts. The slab and surface feature values were measured on a family with a type: a
+        /// system floor keeps them (BIM PR LAJE APPROACH_SLAB and CALCADA SIDEWALK pass in the 210 specifications test).
+        /// </summary>
+        public static bool DropsPredefinedValue(string? entity, string? value, bool familyInstance) =>
+            Is(entity, "IfcDoor") && (Is(value, "BOOM_BARRIER") || Is(value, "TURNSTILE"))
+            || familyInstance && Is(entity, "IfcSlab") && (Is(value, "APPROACH_SLAB") || Is(value, "SIDEWALK"))
+#if REVIT2027
+            || familyInstance && Is(entity, "IfcSurfaceFeature") && Is(value, "PAVEMENTSURFACEMARKING")
+#endif
+            ;
+
+        private static bool Is(string? text, string expected) => string.Equals(text, expected, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// Entity the exporter writes for the one asked (measured in Revit 2027): what is not a physical element (not an
         /// <c>IfcProduct</c>, e.g. <c>IfcConstructionEquipmentResource</c>) goes out as proxy; in IFC 4.3 <c>IfcFlowTerminal</c>
-        /// and <c>IfcEnergyConversionDevice</c> go out as <c>IfcDistributionElement</c>.
+        /// and <c>IfcEnergyConversionDevice</c> go out as <c>IfcDistributionElement</c> (Revit 2027 only).
         /// </summary>
         public static string ExportedEntity(string entity, IfcSchemaCatalog schema)
         {
@@ -123,12 +245,15 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             if (schema.Entity(entity) != null && !schema.IsSubtypeOf(entity, "IfcProduct")) return "IfcBuildingElementProxy";
+#if REVIT2027
+            // only the 2027 exporter: measured in Revit 2026 (IFC 4.3, families with a type) they keep the entity
             if (schema.Version == IfcSchemaVersion.Ifc4X3Add2
                 && (string.Equals(entity, "IfcFlowTerminal", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(entity, "IfcEnergyConversionDevice", StringComparison.OrdinalIgnoreCase)))
             {
                 return "IfcDistributionElement";
             }
+#endif
 
             return entity;
         }
@@ -192,8 +317,19 @@ namespace BIMinFormation.Revit.Adapter
                             && !ExcludedCategories.Contains(e.Category.Id.IdValue())
                             && !(e is Level) && !(e is Grid) && !(e is ReferencePlane) && !(e is SketchBase)
                             && !(e is InternalOrigin) && !(e is BasePoint)
+                            && !NotExported(e)
                             && e.get_BoundingBox(null) != null) // no geometry: resources, settings, legends
                 .ToList();
+
+        /// <summary>
+        /// Model elements the exporter never writes as an element of their own (measured in Revit 2027 with the Snowdon Towers
+        /// sample, 7,305 elements): model lines (area boundaries, room separation, stair and ramp sketches), sheets, curtain
+        /// grids, multistory stairs (their stairs go out) and openings (they go out as IfcOpeningElement of the host). Read as
+        /// elements they showed in the Classification as proxies, recognized by every specification that applies to any proxy.
+        /// </summary>
+        private static bool NotExported(Element element) =>
+            element is CurveElement || element is View || element is CurtainGridLine || element is Opening
+            || element is Autodesk.Revit.DB.Architecture.MultistoryStairs;
 
         /// <summary>Parameters of an element, gone through once, with lookup by name (LookupParameter goes through the list on every lookup).</summary>
         private sealed class ParameterIndex
@@ -362,17 +498,24 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             string? predefined = Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
-                                 ?? (type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE));
+                                 ?? (type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE))
+                                 ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element) : null);
             if (_schema != null && DropsPredefinedType(type, entity, _schema)
                 || swapped && string.Equals(entity, "IfcDistributionElement", StringComparison.OrdinalIgnoreCase))
             {
                 predefined = null; // read as the IFC will have it
             }
+
+            if (DropsPredefinedValue(entity, predefined, element is FamilyInstance)) predefined = null;
             string? objectType = Text(own, "IfcObjectType") ?? Text(typeIndex, "IfcObjectType[Type]");
             bool userDefined = predefined == "USERDEFINED";
             if (userDefined)
             {
-                predefined = objectType;
+                // a family instance goes out with a type object, and the IDS reads USERDEFINED from the type name: the exporter
+                // writes the type parameter IfcElementType or, without it, the family name (measured in Revit 2026 and 2027)
+                predefined = element is FamilyInstance && type is FamilySymbol symbol
+                    ? Text(typeIndex, "IfcElementType") ?? symbol.FamilyName
+                    : objectType;
             }
 
             var attributes = new Dictionary<string, StateValue>(StringComparer.Ordinal);
@@ -403,7 +546,7 @@ namespace BIMinFormation.Revit.Adapter
                 predefinedType: predefined,
                 isUserDefined: userDefined,
                 attributes: attributes,
-                propertySets: PropertySets(element, own, type, typeIndex, typeData?.Sets, entity),
+                propertySets: PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
                 classifications: Classifications(own, typeIndex));
         }
 
@@ -452,10 +595,23 @@ namespace BIMinFormation.Revit.Adapter
                 return ("IfcBuildingElementProxy", EntityOrigin.Inferred);
             }
 
+            // a wall of a curtain type goes out as IfcCurtainWall (measured in Revit 2023 to 2027)
+            if (element is Autodesk.Revit.DB.Wall { WallType: { Kind: WallKind.Curtain } })
+            {
+                return ("IfcCurtainWall", EntityOrigin.Inferred);
+            }
+
             // a category without an entity in the table goes out as proxy (exporter default), and so it is read and offered
             // in the Classification (planting, specialty equipment...)
-            return element.Category != null && CategoryEntities.TryGetValue((BuiltInCategory)element.Category.Id.IdValue(), out string? mapped)
-                ? (mapped, EntityOrigin.Inferred)
+            // then the exporter category mapping file (what the exporter itself uses for these categories)
+            if (element.Category == null) return ("IfcBuildingElementProxy", EntityOrigin.Inferred);
+            long id = element.Category.Id.IdValue();
+            return CategoryEntities.TryGetValue((BuiltInCategory)id, out string? mapped) ? (mapped, EntityOrigin.Inferred)
+                // a site component (family of the Site category) goes out as IfcGeographicElement, not as the IfcSite of the
+                // mapping file (the site itself is Project Information; measured in Revit 2027 with the Snowdon Towers sample)
+                : FromExporterFile(element, out var fromFile)
+                    ? (element is FamilyInstance && string.Equals(fromFile.Entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
+                        ? "IfcGeographicElement" : fromFile.Entity, EntityOrigin.Inferred)
                 : ("IfcBuildingElementProxy", EntityOrigin.Inferred);
         }
 
@@ -467,7 +623,7 @@ namespace BIMinFormation.Revit.Adapter
         }
 
         private List<PropertySetState> PropertySets(Element element, ParameterIndex own, ElementType? type, ParameterIndex? typeIndex,
-            Dictionary<string, Dictionary<string, PropertyState>>? typeSets, string? entity)
+            Dictionary<string, Dictionary<string, PropertyState>>? typeSets, string? entity, string? predefined)
         {
             var watch = Watch("propriedades");
             watch.Start();
@@ -491,7 +647,13 @@ namespace BIMinFormation.Revit.Adapter
                 watch.Stop();
             }
 
-            return sets.Select(s => new PropertySetState(s.Key, s.Value.Values.ToList())).ToList();
+            // a standard set the exporter does not write for this entity and predefined type (read as the IFC will have it); a
+            // user set with the same name (the mapping) stays
+            return sets.Where(s => !(_schema != null && s.Key.StartsWith("Pset_", StringComparison.Ordinal) && !PsetApplies(_schema, s.Key, entity, predefined)
+                                     && (_mapping == null || !_mapping.For(entity ?? ExportMapping.FallbackEntity).Any(p => p.PropertySet == s.Key))))
+                .Select(s => new PropertySetState(s.Key, s.Value.Values
+                    .Where(p => _droppedValue == null || _droppedValue(entity, s.Key, p.Name) == null).ToList()))
+                .ToList();
         }
 
         /// <summary>User sets: the parameter the PropertySets file names for the entity.</summary>

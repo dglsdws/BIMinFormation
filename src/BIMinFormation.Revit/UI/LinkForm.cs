@@ -27,14 +27,20 @@ namespace BIMinFormation.Revit.UI
             HideSelection = false,
         };
 
-        private readonly CheckBox _onlyEntity = new CheckBox { AutoSize = true };
+        private readonly ComboBox _scope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(460) };
+        private readonly string? _specification;
+        private readonly string _entity;
         private readonly Button _link;
 
         /// <summary>Chosen parameter (name, or <see cref="ParameterMapping.DerivedMaterial"/>); <c>null</c> = no link.</summary>
         public string? Chosen { get; private set; }
 
-        /// <summary>Applies only to the element's entity (otherwise to every entity).</summary>
-        public bool OnlyEntity => _onlyEntity.Checked;
+        /// <summary>Applies only to the elements of the specification (the default when there is one).</summary>
+        public string? ScopeSpecification => _specification != null && _scope.SelectedIndex == 0 ? _specification : null;
+
+        /// <summary>Applies only to the element's entity; <c>null</c> with the specification scope or for every entity.</summary>
+        public string? ScopeEntity => _scope.SelectedIndex == (_specification != null ? 1 : 0) ? _entity : null;
+
 
         /// <summary>The chosen parameter, with the identifier that does not change with the language; <c>null</c> for the calculated material.</summary>
         public LinkCandidate? ChosenCandidate => Chosen == null ? null : _candidates.FirstOrDefault(c => c.Name == Chosen);
@@ -62,9 +68,12 @@ namespace BIMinFormation.Revit.UI
         }
 
         /// <param name="weightPreview">Weight calculated by the plugin for this element (or why not), offered for a mass property.</param>
+        /// <param name="specification">Specification of the element (the default scope: the link applies to its elements only).</param>
         public LinkForm(string property, string detail, string entity, IReadOnlyList<LinkCandidate> candidates,
-            string? materialPreview, ParameterMapping? current, string? weightPreview = null)
+            string? materialPreview, ParameterMapping? current, string? weightPreview = null, string? specification = null)
         {
+            _specification = specification;
+            _entity = entity;
             _candidates = candidates;
             UiKit.Setup(this, Tr.T("BIMinFormation — Vincular ao Revit"), new Size(820, 520));
             StartPosition = FormStartPosition.CenterParent;
@@ -116,8 +125,14 @@ namespace BIMinFormation.Revit.UI
             // yet (index -1, exception and an empty list)
             Shown += (s, e) => SelectInitial();
 
-            _onlyEntity.Text = Tr.T("Só para ") + entity + Tr.T(" (desmarcado: para todas as entidades com esta propriedade)");
-            _onlyEntity.Checked = current == null || current.Entity != null;
+            // scope: the specification of the element (default), its entity, or every entity with the property
+            if (specification != null) _scope.Items.Add(Tr.T("Só para os elementos da ficha ") + specification);
+            _scope.Items.Add(Tr.T("Só para ") + entity + Tr.T(" (todas as fichas dessa entidade)"));
+            _scope.Items.Add(Tr.T("Para todas as entidades com esta propriedade"));
+            _scope.SelectedIndex = current == null ? 0
+                : current.Specification != null && specification != null ? 0
+                : current.Entity != null ? (specification != null ? 1 : 0)
+                : _scope.Items.Count - 1;
 
             var header = new Label
             {
@@ -135,8 +150,9 @@ namespace BIMinFormation.Revit.UI
                 Padding = UiKit.Px(8, 4, 8, 0),
                 ForeColor = UiKit.Muted,
             };
-            var options = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = UiKit.Px(30), Padding = UiKit.Px(8, 4, 8, 0) };
-            options.Controls.Add(_onlyEntity);
+            var options = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = UiKit.Px(34), Padding = UiKit.Px(8, 4, 8, 0) };
+            options.Controls.Add(new Label { Text = Tr.T("Vale para:"), AutoSize = true, Padding = UiKit.Px(0, 4, 4, 0) });
+            options.Controls.Add(_scope);
 
             var body = new Panel { Dock = DockStyle.Fill, Padding = UiKit.Px(8, 0, 8, 0) };
             body.Controls.Add(_list);

@@ -19,7 +19,6 @@ namespace BIMinFormation.Revit.UI
         private const int CheckColumn = 0;
         private readonly DataGridView _grid = UiKit.Grid();
         private readonly Button _delete;
-        private readonly IReadOnlyList<CleanupCandidate> _candidates;
 
         /// <summary>The ones checked for deletion.</summary>
         public List<CleanupCandidate> Chosen => _grid.Rows.Cast<DataGridViewRow>()
@@ -27,7 +26,6 @@ namespace BIMinFormation.Revit.UI
 
         public CleanupForm(IReadOnlyList<CleanupCandidate> candidates)
         {
-            _candidates = candidates;
             UiKit.Setup(this, Tr.T("BIMinFormation — Limpar parâmetros do plugin"), new Size(820, 520));
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;

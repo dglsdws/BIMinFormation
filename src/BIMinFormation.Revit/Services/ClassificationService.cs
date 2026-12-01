@@ -6,7 +6,6 @@ using BIMinFormation.Core.Classification;
 using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Adapter;
-using BIMinFormation.Rules;
 
 namespace BIMinFormation.Revit.Services
 {
@@ -24,8 +23,27 @@ namespace BIMinFormation.Revit.Services
         public EntityOrigin Origin { get; set; }
         public RecognitionResult? Recognition { get; set; }
 
-        /// <summary>Specification chosen and not applied yet.</summary>
+        /// <summary>Specification chosen by identity (BIM PR EOI) and not applied yet.</summary>
         public ClassificationAction? Chosen { get; set; }
+
+        /// <summary>Entity and predefined type chosen by themselves (a .ids whose specifications apply by entity), not applied yet.</summary>
+        public ClassificationAction? ChosenEntity { get; set; }
+
+        /// <summary>Classification codes typed per system (system → code), not applied yet.</summary>
+        public Dictionary<string, string> ChosenCodes { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>Codes the element has, per system (read like the exporter: ClassificationCode parameters, "[System]code").</summary>
+        public Dictionary<string, string> Codes { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>Something chosen and not applied yet.</summary>
+        public bool HasPending => Chosen != null || ChosenEntity != null || ChosenCodes.Count > 0;
+
+        /// <summary>What Apply writes: the choices together (see <see cref="ClassificationAction.Compose"/>).</summary>
+        public ClassificationAction? Effective(IfcSchemaVersion schema) => ClassificationAction.Compose(Chosen, ChosenEntity, ChosenCodes, schema);
+
+        /// <summary>The code of a system: the one typed, else the one in the model.</summary>
+        public string CodeText(string system) =>
+            ChosenCodes.TryGetValue(system, out string? typed) ? typed : Codes.TryGetValue(system, out string? current) ? current : "";
 
         public string ElementText => Name + " · " + Category + (TypeName.Length > 0 ? " · " + TypeName : "");
 
@@ -35,7 +53,7 @@ namespace BIMinFormation.Revit.Services
             {
                 if (Chosen != null)
                 {
-                    return Chosen.Specification.Name + (Chosen.NeedsPredefinedChoice ? Tr.T(" (escolha o tipo predefinido)") : "");
+                    return Chosen.Label + (Chosen.NeedsPredefinedChoice ? Tr.T(" (escolha o tipo predefinido)") : "");
                 }
 
                 if (Recognition == null)
@@ -46,9 +64,11 @@ namespace BIMinFormation.Revit.Services
                 switch (Recognition.Status)
                 {
                     case RecognitionStatus.Classified:
-                        return Recognition.Specifications[0].Name;
                     case RecognitionStatus.Multiple:
-                        return Recognition.Specifications.Count + Tr.T(" fichas aplicáveis");
+                        // a specification that applies by the entity alone (BIM PR LASTRO E BERCO: every proxy) is not a
+                        // classification of the element: the column stays blank and the tooltip says it (user feedback)
+                        var own = Classifications;
+                        return own.Count == 0 ? "" : own.Count == 1 ? own[0].Name : own.Count + Tr.T(" fichas aplicáveis");
                     case RecognitionStatus.OrphanIdentity:
                         return Tr.T("(sem ficha: ") + Recognition.OrphanValue + ")";
                     default:
@@ -66,7 +86,8 @@ namespace BIMinFormation.Revit.Services
                     ? Tr.T("(vazio)")
                     : CurrentEntity + (CurrentPredefined != null ? " (" + CurrentPredefined + ")" : "");
 
-                if (Chosen == null)
+                var chosen = Chosen?.Entity != null ? Chosen : ChosenEntity ?? Chosen;
+                if (chosen == null)
                 {
                     switch (Origin)
                     {
@@ -77,21 +98,21 @@ namespace BIMinFormation.Revit.Services
                     }
                 }
 
-                if (Chosen.Entity == null)
+                if (chosen.Entity == null)
                 {
-                    return Chosen.Problems.Any(p => p == Tr.T("A ficha aceita mais de uma entidade: escolha a entidade à mão.")) ? Tr.T("(alternativa: escolha à mão)") : Tr.T("(ficha sem entity)");
+                    return chosen.Problems.Any(p => p == Tr.T("A ficha aceita mais de uma entidade: escolha a entidade à mão.")) ? Tr.T("(alternativa: escolha à mão)") : Tr.T("(ficha sem entity)");
                 }
 
-                string target = Chosen.Entity + (Chosen.PredefinedType != null ? " (" + Chosen.PredefinedType + ")" : "");
-                bool sameEntity = Origin == EntityOrigin.Instance && string.Equals(CurrentEntity, Chosen.Entity, StringComparison.OrdinalIgnoreCase);
-                if (sameEntity && (Chosen.PredefinedType == null || CurrentPredefined == Chosen.PredefinedType))
+                string target = chosen.Entity + (chosen.PredefinedType != null ? " (" + (chosen.ObjectType ?? chosen.PredefinedType) + ")" : "");
+                bool sameEntity = Origin == EntityOrigin.Instance && string.Equals(CurrentEntity, chosen.Entity, StringComparison.OrdinalIgnoreCase);
+                if (sameEntity && (chosen.PredefinedType == null || CurrentPredefined == chosen.PredefinedType))
                 {
                     return target + Tr.T(" (já)");
                 }
 
                 if (sameEntity)
                 {
-                    return Current() + " → " + Chosen.PredefinedType;
+                    return Current() + " → " + chosen.PredefinedType;
                 }
 
                 return "→ " + target;
@@ -100,12 +121,30 @@ namespace BIMinFormation.Revit.Services
 
         public string ToolTip =>
             "ID " + Id.IdValue() + (Level.Length > 0 ? Tr.T(" · nível ") + Level : "")
-            + (Recognition != null && Recognition.Specifications.Count > 1
-                ? "\n" + string.Join("\n", Recognition.Specifications.Select(s => s.Name))
+            + (Classifications.Count > 1 ? "\n" + string.Join("\n", Classifications.Select(s => s.Name)) : "")
+            + (ByEntity.Count > 0
+                ? "\n" + Tr.T("No IFC, ") + string.Join(", ", ByEntity.Select(s => s.Name)) + Tr.T(" vale para todo ") + CurrentEntity
+                  + Tr.T(" (a ficha não pede classificação): classifique o elemento com outra ficha para que ele saia com outra entidade, ")
+                  + Tr.T("ou ele será conferido por ela.")
                 : "")
             + (Chosen != null && Chosen.Problems.Count > 0 ? "\n" + string.Join("\n", Chosen.Problems) : "");
 
-        public bool HasSpec => Chosen != null || (Recognition != null && Recognition.Specifications.Count > 0);
+        /// <summary>Recognized specifications that classify the element (an identity such as the EOI, not only the entity).</summary>
+        public IReadOnlyList<Specification> Classifications =>
+            Recognition?.Specifications.Where(s => !ByEntityOnly(s)).ToList() ?? (IReadOnlyList<Specification>)Array.Empty<Specification>();
+
+        /// <summary>Recognized specifications that apply by the entity alone (every element of the entity in the IFC).</summary>
+        public IReadOnlyList<Specification> ByEntity =>
+            Recognition?.Specifications.Where(ByEntityOnly).ToList() ?? (IReadOnlyList<Specification>)Array.Empty<Specification>();
+
+        public bool HasSpec => Chosen != null || Classifications.Count > 0;
+
+        /// <summary>
+        /// The specification applies by the entity alone (no identity such as an EOI): nothing was written on the element, and
+        /// it covers every element of the entity (e.g. BIM PR LASTRO E BERCO on every proxy).
+        /// </summary>
+        public static bool ByEntityOnly(Specification specification) =>
+            specification.Applicability.Facets.Count > 0 && specification.Applicability.Facets.All(f => f is EntityFacet);
     }
 
     public sealed class ApplySummary
@@ -149,6 +188,17 @@ namespace BIMinFormation.Revit.Services
                     Origin = origin,
                     Recognition = state == null ? null : recognizer.Recognize(state, model),
                 });
+                if (state != null)
+                {
+                    foreach (var classification in state.Classifications)
+                    {
+                        string system = classification.System ?? "";
+                        if (!rows[rows.Count - 1].Codes.ContainsKey(system) && classification.Values.Count > 0)
+                        {
+                            rows[rows.Count - 1].Codes[system] = classification.Values[0];
+                        }
+                    }
+                }
             }
 
             // no row for the building (Project Information): what a specification calls a building is not necessarily the
@@ -156,11 +206,25 @@ namespace BIMinFormation.Revit.Services
             return rows;
         }
 
+        /// <summary>
+        /// The specifications that will apply to the element with the choices not applied yet (the element state after them,
+        /// recognized as the IFC check does); <c>null</c> when the element is not in the model read.
+        /// </summary>
+        public static IReadOnlyList<Specification>? Preview(Document document, PluginContext context, Recognizer recognizer, ClassificationRow row)
+        {
+            var action = row.Effective(context.Schema);
+            if (action == null || row.Recognition == null) return null;
+            var model = ModelCache.Read(document, context);
+            return recognizer.Recognize(action.ApplyTo(row.Recognition.Element), model).Specifications;
+        }
+
         /// <summary>Writes, in a single transaction, every row with a chosen specification (not only the selection).</summary>
         public static ApplySummary Apply(Document document, PluginContext context, IReadOnlyList<ClassificationRow> rows, string parametersFile)
         {
             var summary = new ApplySummary();
-            var pending = rows.Where(r => r.Chosen != null).ToList();
+            var effective = rows.Select(r => (Row: r, Action: r.Effective(context.Schema))).Where(x => x.Action != null)
+                .ToDictionary(x => x.Row, x => x.Action!);
+            var pending = effective.Keys.ToList();
             if (pending.Count == 0)
             {
                 return summary;
@@ -172,21 +236,37 @@ namespace BIMinFormation.Revit.Services
 
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: Classificação"));
             transaction.Start();
+            var watch = TransactionResult.Watch(transaction);
+            var onType = EntityOnType(document, pending, effective, summary);
 
             // 1. identity parameters (and the fallback IfcObjectType), bound to the union of the batch categories
             ParameterRequest Identity(Core.Classification.IdentityWrite write) => IdentityRequest(context, write);
 
-            foreach (var write in pending.SelectMany(r => r.Chosen!.Properties).GroupBy(w => w.PropertySet + "/" + w.Property).Select(g => g.First()))
+            foreach (var write in pending.SelectMany(r => effective[r].Properties).GroupBy(w => w.PropertySet + "/" + w.Property).Select(g => g.First()))
             {
                 writer.Ensure(Identity(write), categories);
             }
 
-            if (pending.Any(r => r.Chosen!.ObjectType != null))
+            // the exporter drops some predefined values (IFC 4.3 door BOOM_BARRIER, TURNSTILE): written as USERDEFINED by name
+            foreach (var row in pending.Where(r => ModelReader.DropsPredefinedValue(effective[r].Entity, effective[r].PredefinedType,
+                         document.GetElement(r.Id) is FamilyInstance)).ToList())
+            {
+                summary.Notes.Add(row.ElementText + ": " + Tr.T("o exportador do Revit não escreve ") + effective[row].PredefinedType
+                                  + Tr.T(" (valor do IFC 4.3); gravado como USERDEFINED com esse nome, que o IDS aceita."));
+                effective[row] = effective[row].AsUserDefined();
+            }
+
+            if (pending.Any(r => effective[r].ObjectType != null))
             {
                 writer.Ensure(Overrides.Request("IfcObjectType"), categories);
             }
 
-            foreach (string attribute in pending.SelectMany(r => r.Chosen!.Attributes.Keys).Distinct())
+            if (pending.Any(r => effective[r].ElementType != null && document.GetElement(r.Id) is FamilyInstance))
+            {
+                writer.Ensure(Overrides.TypeRequest("IfcElementType"), categories);
+            }
+
+            foreach (string attribute in pending.SelectMany(r => effective[r].Attributes.Keys).Distinct())
             {
                 if (ValueOrigins.AttributeOverrides.TryGetValue(attribute, out var parameter))
                 {
@@ -194,7 +274,7 @@ namespace BIMinFormation.Revit.Services
                 }
             }
 
-            if (pending.Any(r => r.Chosen!.ClassificationCodes.Count > 0))
+            if (pending.Any(r => effective[r].ClassificationCodes.Count > 0))
             {
                 writer.Ensure(Overrides.Request("ClassificationCode"), categories);
             }
@@ -209,7 +289,8 @@ namespace BIMinFormation.Revit.Services
                     continue;
                 }
 
-                var action = row.Chosen!;
+                var action = effective[row];
+                if (onType.Refused.Contains(row.Id.IdValue())) continue;
                 if (!action.CanApply || action.NeedsPredefinedChoice)
                 {
                     summary.Failures.Add(row.ElementText + ": " + (action.NeedsPredefinedChoice
@@ -218,9 +299,27 @@ namespace BIMinFormation.Revit.Services
                     continue;
                 }
 
+                // USERDEFINED on a family instance: the IDS reads the name from the type (IfcElementType of the Revit type, shared
+                // by every element of the type), so a type that already carries another name cannot take this one
+                var elementType = action.ElementType != null && element is FamilyInstance ? document.GetElement(element.GetTypeId()) as ElementType : null;
+                string? typeName = elementType?.LookupParameter("IfcElementType")?.AsString();
+                if (elementType != null && !string.IsNullOrEmpty(typeName) && typeName != action.ElementType)
+                {
+                    summary.Failures.Add(row.ElementText + ": " + Tr.T("o tipo \"") + elementType.Name + Tr.T("\" já tem IfcElementType = ") + typeName
+                                         + Tr.T(" (outro elemento desse tipo); duplique o tipo para usar ") + action.ElementType + ".");
+                    continue;
+                }
+
                 try
                 {
-                    int changes = writer.Apply(element, action, Identity);
+                    int changes = writer.Apply(element, action, Identity, onType.Types.Contains(row.Id.IdValue()));
+                    if (elementType != null && typeName != action.ElementType)
+                    {
+                        changes += writer.Set(elementType, Overrides.TypeRequest("IfcElementType"), action.ElementType!);
+                        summary.Notes.Add(row.ElementText + ": " + Tr.T("IfcElementType = ") + action.ElementType + Tr.T(" no tipo \"") + elementType.Name
+                                          + Tr.T("\" (o nome do tipo no IFC; vale para todos os elementos desse tipo)."));
+                    }
+
                     if (changes > 0) summary.Applied++; else summary.Unchanged++;
 
                     // what the exporter will not do with this element, said now instead of only in the IFC check
@@ -250,7 +349,7 @@ namespace BIMinFormation.Revit.Services
 
             // the applied specification joins the specifications in use (if the list was computed): the mapping now covers it
             var inUse = context.Profile.SpecificationsInUse;
-            var added = pending.Select(r => r.Chosen!.Specification.Name).Where(n => inUse != null && !inUse.Contains(n)).Distinct().ToList();
+            var added = pending.Select(r => effective[r].Specification?.Name).Where(n => n != null && inUse != null && !inUse.Contains(n)).Cast<string>().Distinct().ToList();
             if (summary.Applied > 0 && added.Count > 0)
             {
                 var profile = Core.Profile.ProjectProfile.FromJson(context.Profile.ToJson());
@@ -260,7 +359,13 @@ namespace BIMinFormation.Revit.Services
 
             if (summary.Applied > 0)
             {
-                transaction.Commit();
+                string? undone = TransactionResult.Commit(transaction, watch);
+                if (undone != null)
+                {
+                    summary.Failures.Insert(0, undone);
+                    summary.Unchanged += summary.Applied;
+                    summary.Applied = 0;
+                }
             }
             else
             {
@@ -268,6 +373,75 @@ namespace BIMinFormation.Revit.Services
             }
 
             return summary;
+        }
+
+        /// <summary>
+        /// Elements of a model group whose entity or predefined type has to change: Revit only changes IfcExportAs and the
+        /// predefined type of a grouped element in Edit Group (the parameters do not vary by group instance; outside it the
+        /// whole Classification was undone, measured with the Snowdon Towers sample). They go on the element type instead
+        /// (the exporter reads the type when the element has no value of its own), when every element of the type gets the
+        /// same entity in this Apply or has its own value; otherwise the element is refused with the reason.
+        /// </summary>
+        private static (HashSet<long> Types, HashSet<long> Refused) EntityOnType(Document document, IReadOnlyList<ClassificationRow> pending,
+            IReadOnlyDictionary<ClassificationRow, ClassificationAction> effective, ApplySummary summary)
+        {
+            var types = new HashSet<long>();
+            var refused = new HashSet<long>();
+            Dictionary<long, List<Element>>? byType = null;
+            var chosen = pending.ToDictionary(r => r.Id.IdValue(), r => effective[r]);
+            foreach (var row in pending)
+            {
+                var element = document.GetElement(row.Id);
+                var action = effective[row];
+                if (element == null || !action.CanApply || action.NeedsPredefinedChoice) continue;
+                string? exportAs = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS);
+                string? predefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE);
+                bool changes = (action.ExportAs != null && exportAs != action.ExportAs)
+                               || (action.PredefinedType != null && predefined != action.PredefinedType);
+                if (!changes || !ParameterWriter.FixedInGroup(element, element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS))) continue;
+
+                string group = document.GetElement(element.GroupId)?.Name ?? "";
+                var type = document.GetElement(element.GetTypeId()) as ElementType;
+                if (exportAs != null || predefined != null || type == null)
+                {
+                    refused.Add(row.Id.IdValue());
+                    summary.Failures.Add(row.ElementText + ": " + Tr.T("elemento do grupo ") + group
+                                         + Tr.T(" com IfcExportAs próprio; o Revit só o muda em Editar grupo (vale para todas as cópias)."));
+                    continue;
+                }
+
+                if (byType == null)
+                {
+                    // the elements the plugin lists (the others do not go out in the IFC, so the type entity does not matter there)
+                    byType = ModelReader.ModelElements(document)
+                        .Where(e => e.GetTypeId() != ElementId.InvalidElementId)
+                        .GroupBy(e => e.GetTypeId().IdValue()).ToDictionary(g => g.Key, g => g.ToList());
+                }
+
+                // every element of the type: the same entity in this Apply, or a value of its own (the type does not reach it)
+                var others = byType.TryGetValue(type.Id.IdValue(), out var list) ? list : new List<Element>();
+                var different = others.Where(o => !(chosen.TryGetValue(o.Id.IdValue(), out var other)
+                                                     && other.ExportAs == action.ExportAs && other.PredefinedType == action.PredefinedType)
+                                                  && ModelReader.Text(o, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null).ToList();
+                if (different.Count > 0)
+                {
+                    refused.Add(row.Id.IdValue());
+                    summary.Failures.Add(row.ElementText + ": " + Tr.T("elemento do grupo ") + group + Tr.T("; o Revit só muda a entidade dele em ")
+                                         + Tr.T("Editar grupo, e gravá-la no tipo \"") + type.Name + Tr.T("\" mudaria também ") + different.Count
+                                         + Tr.T(" elemento(s) desse tipo com outra classificação. Classifique todos os elementos do tipo juntos, ou use Editar grupo."));
+                    continue;
+                }
+
+                types.Add(row.Id.IdValue());
+            }
+
+            if (types.Count > 0)
+            {
+                summary.Notes.Add(types.Count + Tr.T(" elemento(s) de grupos de modelo: a entidade e o tipo predefinido foram gravados no tipo ")
+                                  + Tr.T("(o Revit só muda a instância em Editar grupo); valem para todos os elementos desse tipo."));
+            }
+
+            return (types, refused);
         }
 
         /// <summary>Plugin parameter of an identity property (the name the mapping gives it, found by GUID).</summary>
@@ -289,6 +463,7 @@ namespace BIMinFormation.Revit.Services
             var writer = new ParameterWriter(document, parametersFile);
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: Remover classificação"));
             transaction.Start();
+            var watch = TransactionResult.Watch(transaction);
             foreach (var row in rows)
             {
                 var element = document.GetElement(row.Id);
@@ -296,6 +471,14 @@ namespace BIMinFormation.Revit.Services
                 if (element == null || specifications.Count == 0)
                 {
                     summary.Unchanged++;
+                    continue;
+                }
+
+                if (specifications.All(ClassificationRow.ByEntityOnly))
+                {
+                    summary.Unchanged++;
+                    summary.Notes.Add(row.ElementText + ": " + Tr.T("a ficha vale para toda a entidade (") + row.CurrentEntity
+                                      + Tr.T("); nada foi gravado no elemento. Para tirá-lo da ficha, mude a entidade (IfcExportAs)."));
                     continue;
                 }
 
@@ -317,7 +500,13 @@ namespace BIMinFormation.Revit.Services
 
             if (summary.Applied > 0)
             {
-                transaction.Commit();
+                string? undone = TransactionResult.Commit(transaction, watch);
+                if (undone != null)
+                {
+                    summary.Failures.Insert(0, undone);
+                    summary.Unchanged += summary.Applied;
+                    summary.Applied = 0;
+                }
             }
             else
             {
@@ -327,15 +516,19 @@ namespace BIMinFormation.Revit.Services
             return summary;
         }
 
-        /// <summary>The action and, when the specification lets the user pick the predefined type, one action per choice.</summary>
+        /// <summary>
+        /// The action and, when the specification lets the user pick the predefined type, one action per choice; each also as
+        /// USERDEFINED by name (how a value the exporter drops was written).
+        /// </summary>
         private static IEnumerable<ClassificationAction> Variants(ClassificationAction action)
         {
-            yield return action;
-            if (action.PredefinedType != null || action.PredefinedTypeChoices == null) yield break;
-            foreach (string choice in action.PredefinedTypeChoices)
+            var all = new List<ClassificationAction> { action };
+            if (action.PredefinedType == null && action.PredefinedTypeChoices != null)
             {
-                yield return action.WithPredefinedType(choice);
+                all.AddRange(action.PredefinedTypeChoices.Select(action.WithPredefinedType));
             }
+
+            return all.Concat(all.Select(a => a.AsUserDefined()).Where(a => !ReferenceEquals(a, action) && a.PredefinedType == "USERDEFINED"));
         }
     }
 
@@ -345,5 +538,10 @@ namespace BIMinFormation.Revit.Services
         public static ParameterRequest Request(string name) =>
             new ParameterRequest(name, SpecTypeId.String.Text,
                 Core.Fill.ParameterGuid.Create(Core.Fill.ParameterGuid.Namespace, "override:" + name), false);
+
+        /// <summary>Override parameter of the type (e.g. <c>IfcElementType</c>, the name of the IFC type object).</summary>
+        public static ParameterRequest TypeRequest(string name) =>
+            new ParameterRequest(name, SpecTypeId.String.Text,
+                Core.Fill.ParameterGuid.Create(Core.Fill.ParameterGuid.Namespace, "override:" + name + "[Type]"), true);
     }
 }

@@ -10,7 +10,6 @@ using BIMinFormation.Core.Classification;
 using BIMinFormation.Core.Fill;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Services;
-using Color = System.Drawing.Color;
 using ComboBox = System.Windows.Forms.ComboBox;
 using TextBox = System.Windows.Forms.TextBox;
 using Panel = System.Windows.Forms.Panel;
@@ -254,16 +253,18 @@ namespace BIMinFormation.Revit.UI
                     double? kg = Adapter.RevitLinks.Weight(element, out string? problem);
                     weight = kg != null ? kg.Value.ToString("0.###") + " kg" : "(" + problem + ")";
                 }
-                var current = Context.Profile.Link(requirement.PropertySet!, requirement.Name!, entity);
+                var specs = requirement.Sources.Select(s => s.Name).ToList();
+                var current = Context.Profile.Link(requirement.PropertySet!, requirement.Name!, entity, specs);
                 string detail = cell.TypeText + (requirement.DataType != null ? " (" + requirement.DataType + ")" : "") + " · " + cell.Specs
                                 + Tr.T(" · elemento: ") + element.Name;
-                using (var form = new LinkForm(requirement.PropertySet + " / " + requirement.Name, detail, entity, candidates, material, current, weight))
+                using (var form = new LinkForm(requirement.PropertySet + " / " + requirement.Name, detail, entity, candidates, material, current, weight,
+                           specs.FirstOrDefault()))
                 {
                     if (form.ShowDialog(this) != DialogResult.OK) return;
                     var profile = Core.Profile.ProjectProfile.FromJson(Context.Profile.ToJson());
-                    if (current != null) profile.SetLink(requirement.PropertySet!, requirement.Name!, current.Entity, null);
-                    profile.SetLink(requirement.PropertySet!, requirement.Name!, form.OnlyEntity ? entity : null, form.Chosen,
-                        form.ChosenCandidate?.BuiltIn, form.ChosenCandidate?.SharedGuid, form.ChosenCandidate?.Category);
+                    if (current != null) profile.SetLink(requirement.PropertySet!, requirement.Name!, current.Entity, null, specification: current.Specification);
+                    profile.SetLink(requirement.PropertySet!, requirement.Name!, form.ScopeEntity, form.Chosen,
+                        form.ChosenCandidate?.BuiltIn, form.ChosenCandidate?.SharedGuid, form.ChosenCandidate?.Category, form.ScopeSpecification);
                     using (var transaction = new Transaction(Document, Tr.T("BIMinFormation: vínculo")))
                     {
                         transaction.Start();
@@ -271,7 +272,7 @@ namespace BIMinFormation.Revit.UI
                         transaction.Commit();
                     }
 
-                    Log.Info("Link: " + requirement.PropertySet + "." + requirement.Name + " (" + (form.OnlyEntity ? entity : "all") + ") → "
+                    Log.Info("Link: " + requirement.PropertySet + "." + requirement.Name + " (" + (form.ScopeSpecification ?? form.ScopeEntity ?? "all") + ") → "
                              + (form.Chosen ?? "no link"));
                 }
 

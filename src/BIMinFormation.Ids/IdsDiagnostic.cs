@@ -32,7 +32,21 @@ namespace BIMinFormation.Ids
         public const string AttributeValueNotComparable = "IDS018";
         public const string PredefinedTypeNotSupported = "IDS019";
 
-        public const string EmptyName = "IDSW01";
+        // aligned with the buildingSMART IDS Audit Tool (tools/oracle/audit_compare.py): errors there, errors here
+        /// <summary>Attribute or property with an empty name: no model meets it (official error 103).</summary>
+        public const string EmptyFacetName = "IDS020";
+        /// <summary>A <c>Pset_</c> set that is not a standard one: the prefix is reserved (official error 401).</summary>
+        public const string ReservedStandardPrefix = "IDS021";
+        /// <summary>A standard property with a data type other than the standard one (official error 103).</summary>
+        public const string StandardDataTypeInvalid = "IDS022";
+        /// <summary>A value outside the list of an enumerated standard property (official error 103).</summary>
+        public const string ValueNotInStandardList = "IDS023";
+        /// <summary>A restriction base that does not fit the data type, e.g. xs:string for IFCURIREFERENCE (official error 303).</summary>
+        public const string RestrictionBaseMismatch = "IDS024";
+        /// <summary>The file does not declare IDS 1.0 (e.g. 0.9.x): the official tool does not audit it.</summary>
+        public const string VersionNotRecognized = "IDS025";
+
+        // IDSW01 (empty name) and IDSW11 (standard data type) became the errors IDS020 and IDS022: not reused
         public const string UnusualOccurs = "IDSW02";
         public const string UnknownDataType = "IDSW03";
         public const string MissingDataType = "IDSW04";
@@ -42,7 +56,6 @@ namespace BIMinFormation.Ids
         public const string EntityNotInAllVersions = "IDSW08";
         public const string PropertyNotInStandardSet = "IDSW09";
         public const string UnknownStandardSet = "IDSW10";
-        public const string StandardDataTypeMismatch = "IDSW11";
         public const string StandardValueNotValid = "IDSW12";
     }
 

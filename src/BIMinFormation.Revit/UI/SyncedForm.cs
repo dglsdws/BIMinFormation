@@ -4,7 +4,6 @@ using System.Linq;
 using System.Windows.Forms;
 using Form = System.Windows.Forms.Form;
 using Timer = System.Windows.Forms.Timer;
-using Color = System.Drawing.Color;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
@@ -29,6 +28,9 @@ namespace BIMinFormation.Revit.UI
         protected Document Document { get; }
         protected PluginContext Context { get; set; }
 
+        /// <summary>The window is closing because its document closed: nothing more to ask or to undo in the model.</summary>
+        protected bool DocumentClosed { get; private set; }
+
         /// <summary>The plugin itself is writing: model changes do not trigger an extra rebuild.</summary>
         protected bool Writing { get; set; }
 
@@ -46,6 +48,7 @@ namespace BIMinFormation.Revit.UI
                 RequestRebuild();
             };
             application.Application.DocumentChanged += OnDocumentChanged;
+            application.Application.DocumentClosing += OnDocumentClosing;
             application.SelectionChanged += OnSelectionChanged;
             _subscribed = true;
             FormClosed += (s, e) =>
@@ -60,6 +63,7 @@ namespace BIMinFormation.Revit.UI
         {
             if (!_subscribed) return;
             application.Application.DocumentChanged -= OnDocumentChanged;
+            application.Application.DocumentClosing -= OnDocumentClosing;
             application.SelectionChanged -= OnSelectionChanged;
             _subscribed = false;
         }
@@ -121,6 +125,23 @@ namespace BIMinFormation.Revit.UI
 
             _debounce.Stop();
             _debounce.Start();
+        }
+
+        /// <summary>The window belongs to one document: it closes with it (a click afterwards would act on a closed document).</summary>
+        private void OnDocumentClosing(object? sender, DocumentClosingEventArgs e)
+        {
+            if (_closing || !e.Document.Equals(Document))
+            {
+                return;
+            }
+
+            _closing = true;
+            DocumentClosed = true;
+            _debounce.Stop();
+            if (IsHandleCreated)
+            {
+                BeginInvoke(new Action(Close)); // after the event: Close unhooks the events through the queue
+            }
         }
 
         private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)

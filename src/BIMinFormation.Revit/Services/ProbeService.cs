@@ -88,7 +88,9 @@ namespace BIMinFormation.Revit.Services
             Remember(document, ifc);
             Log.Info("Check in the IFC: " + path + " (" + ifc.Schema + ", " + ifc.Elements.Count + " elements read)");
             // the IFC only shows the property missing: the reason says it is the type conflict between specifications
-            return PrevalidationService.ExplainConflicts(IfcProbe.Merge(model, ifc, path, DateTime.Now), context);
+            var result = PrevalidationService.ExplainConflicts(IfcProbe.Merge(model, ifc, DateTime.Now), context);
+            result.Probe?.ExporterWarnings.AddRange(IfcExport.LastWarnings);
+            return result;
         }
 
         /// <summary>Check folders of Revit processes that are no longer running (best effort).</summary>

@@ -184,6 +184,34 @@ namespace BIMinFormation.Ids
 
         public bool HasEntity(string name) => _entities.ContainsKey(name);
 
+        /// <summary>
+        /// The set applies to an element of this entity and predefined type, by the applicable entities of its template (e.g.
+        /// <c>Pset_SanitaryTerminalTypeSink</c>: <c>IfcSanitaryTerminal/SINK</c>; the type object form counts as the
+        /// occurrence). A set without template entities, or not in the schema, applies.
+        /// </summary>
+        public bool PropertySetApplies(string propertySet, string? entity, string? predefined)
+        {
+            var template = PropertySet(propertySet);
+            if (template == null || template.ApplicableEntities.Count == 0 || entity == null) return true;
+            foreach (string applicable in template.ApplicableEntities)
+            {
+                int slash = applicable.IndexOf('/');
+                string name = slash > 0 ? applicable.Substring(0, slash) : applicable;
+                string? value = slash > 0 ? applicable.Substring(slash + 1) : null;
+                if (name.EndsWith("Type", StringComparison.OrdinalIgnoreCase) && Entity(name.Substring(0, name.Length - 4)) != null)
+                {
+                    name = name.Substring(0, name.Length - 4);
+                }
+
+                if (IsSubtypeOf(entity, name) && (value == null || string.Equals(value, predefined, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>The entity and its supertypes, from the most specific to the most general.</summary>
         public IEnumerable<IfcEntityInfo> Ancestry(string name)
         {

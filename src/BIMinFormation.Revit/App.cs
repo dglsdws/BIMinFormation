@@ -72,6 +72,7 @@ namespace BIMinFormation.Revit
                     Log.Error("Conformity panel not registered.", ex);
                 }
 
+                Log.Prune();
                 Log.Info("BIMinFormation " + Version + " loaded (language " + Tr.Language + ").");
                 Loaded = true;
                 StartTestHarness(application);
@@ -100,6 +101,12 @@ namespace BIMinFormation.Revit
             {
                 button.ItemText = Tr.T(text);
                 button.ToolTip = Tr.T(toolTip);
+            }
+
+            if (Services.PaneController.Pane is { } pane)
+            {
+                pane.ApplyLanguage();
+                Services.PaneController.Touch(immediately: true);
             }
         }
 

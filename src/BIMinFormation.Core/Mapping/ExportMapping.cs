@@ -99,6 +99,8 @@ namespace BIMinFormation.Core.Mapping
         private readonly Dictionary<string, List<MappedProperty>> _byEntity;
         private readonly HashSet<string> _customPairs;
         private readonly HashSet<string> _clashes;
+        private readonly Dictionary<string, string> _components;
+        private readonly IfcSchemaCatalog? _catalog;
 
         /// <summary>Entities spelled as in the schema, in the order they appear in the specifications.</summary>
         public IReadOnlyList<string> Entities { get; }
@@ -112,8 +114,10 @@ namespace BIMinFormation.Core.Mapping
 
         private ExportMapping(MappingFormat format, Dictionary<string, List<MappedProperty>> byEntity, IReadOnlyList<string> entities,
             IReadOnlyList<string> warnings, IReadOnlyDictionary<string, string> dominant, HashSet<string> customPairs,
-            HashSet<string> clashes)
+            HashSet<string> clashes, Dictionary<string, string> components, IfcSchemaCatalog catalog)
         {
+            _components = components;
+            _catalog = catalog;
             Format = format;
             _byEntity = byEntity;
             Entities = entities;
@@ -126,8 +130,28 @@ namespace BIMinFormation.Core.Mapping
         /// <summary>Entity used when the specification does not say which (falls back to a proxy).</summary>
         public const string FallbackEntity = "IfcBuildingElementProxy";
 
-        public IReadOnlyList<MappedProperty> For(string entity) =>
-            _byEntity.TryGetValue(entity, out var list) ? list : (IReadOnlyList<MappedProperty>)new MappedProperty[0];
+        /// <summary>
+        /// Properties the exporter writes for an element of the entity: its own group or, for an entity without one, the group
+        /// of the nearest ancestor (the exporter applies an entity group to its subtypes too).
+        /// </summary>
+        public IReadOnlyList<MappedProperty> For(string entity)
+        {
+            if (_byEntity.TryGetValue(entity, out var list)) return list;
+            foreach (var ancestor in _catalog?.Ancestry(entity) ?? Enumerable.Empty<IfcEntityInfo>())
+            {
+                if (_byEntity.TryGetValue(ancestor.Name, out var inherited)) return inherited;
+            }
+
+            return new MappedProperty[0];
+        }
+
+        /// <summary>
+        /// Revit 2023–2026 (a group per entity): the entities of the set tied to this one by subtype, which must share one group
+        /// (the exporter applies a group to the subtypes too, and an element with two sets of the same name fails in IfcTester,
+        /// which wants the property in each). <c>null</c> when the entity has no relative in the set.
+        /// </summary>
+        public string? ComponentOf(string propertySet, ParameterScope scope, string entity) =>
+            _components.TryGetValue(propertySet + "\t" + scope + "\t" + entity, out var component) ? component : null;
 
         /// <summary>The property variant for the entity: the one with the requested type, or the first when no type is given.</summary>
         public MappedProperty? Find(string entity, string propertySet, string property, string? propertyType = null) =>
@@ -240,22 +264,86 @@ namespace BIMinFormation.Core.Mapping
                 }
             }
 
+            // 2023–2026: the exporter applies a group to the subtypes of its entities as well, so entities of a set tied by subtype
+            // (IfcPipeSegment and IfcDistributionElement) share one group, with one type per property: the one asked by most
+            // specifications of the group (measured in Revit 2026: a pipe got two BIMPR sets, and IfcTester failed it)
+            var components = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var unified = new Dictionary<string, (string Type, string? IdsType, string Spec)>(StringComparer.OrdinalIgnoreCase);
+            if (format == MappingFormat.PerEntity)
+            {
+                foreach (var bySetScope in requests.GroupBy(r => r.Set + "\t" + r.Scope, StringComparer.Ordinal))
+                {
+                    var members = bySetScope.SelectMany(r => r.Entities).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var root = members.ToDictionary(e => e, e => e, StringComparer.OrdinalIgnoreCase);
+                    string Find(string e) => root[e] == e ? e : root[e] = Find(root[e]);
+                    for (int i = 0; i < members.Count; i++)
+                    {
+                        for (int j = i + 1; j < members.Count; j++)
+                        {
+                            if (catalog.IsSubtypeOf(members[i], members[j]) || catalog.IsSubtypeOf(members[j], members[i]))
+                            {
+                                root[Find(members[i])] = Find(members[j]);
+                            }
+                        }
+                    }
+
+                    foreach (var component in members.GroupBy(Find, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+                    {
+                        var tied = component.OrderBy(e => e, StringComparer.Ordinal).ToList();
+                        string id = string.Join(",", tied);
+                        foreach (string entity in tied) components[bySetScope.Key + "\t" + entity] = id;
+
+                        // one type per property in the group: the one asked by most specifications (tie: the first)
+                        var asked = bySetScope.SelectMany(r => r.Entities.Where(e => tied.Contains(e, StringComparer.OrdinalIgnoreCase))
+                            .Select(e => (Request: r, Entity: e))).ToList();
+                        foreach (var byName in asked.GroupBy(a => a.Request.Name, StringComparer.Ordinal))
+                        {
+                            var types = byName.GroupBy(a => a.Request.Type, StringComparer.Ordinal)
+                                .Select(t => (Type: t.Key, Specs: t.Select(x => x.Request.Spec).Distinct().Count(), First: t.First()))
+                                .OrderByDescending(t => t.Specs).ThenBy(t => asked.IndexOf(t.First)).ToList();
+                            if (types.Count < 2) continue;
+                            var winner = types[0].First.Request;
+                            foreach (var loser in types.Skip(1))
+                            {
+                                warnings.Add(winner.Set + "." + byName.Key + Tr.T(": o exportador do Revit aplica o conjunto de ")
+                                             + string.Join(", ", tied) + Tr.T(" (subtipos) num grupo só, com um tipo por propriedade; fica ")
+                                             + winner.Type + "; " + string.Join(", ", byName.Where(a => a.Request.Type == loser.Type)
+                                                 .Select(a => a.Request.Spec).Distinct())
+                                             + Tr.T(" pede ") + loser.Type + Tr.T(" e não vai passar."));
+                            }
+
+                            foreach (var pair in byName)
+                            {
+                                unified[bySetScope.Key + "\t" + byName.Key + "\t" + pair.Entity] = (winner.Type, winner.IdsType, winner.Spec);
+                            }
+                        }
+                    }
+                }
+            }
+
             var byEntity = new Dictionary<string, List<MappedProperty>>(StringComparer.OrdinalIgnoreCase);
             var entities = new List<string>();
-            foreach (var request in requests)
+            foreach (var original in requests)
             {
-                bool several = typesPerProperty[request.Set + "\t" + request.Name].Count > 1;
-                bool plain = (!several || typesPerProperty[request.Set + "\t" + request.Name][0].Type == request.Type)
-                             && !clashes.Contains(request.Set + "." + request.Name);
-                string own = ParameterName(request.Set, request.Name, plain ? null : request.Type, request.Scope);
-                Guid ownGuid = Fill.ParameterGuid.For(request.Set, request.Name, request.Type, request.Scope == ParameterScope.Type);
-                foreach (string entity in request.Entities)
+                foreach (string entity in original.Entities)
                 {
+                    var request = original;
+                    if (unified.TryGetValue(original.Set + "\t" + original.Scope + "\t" + original.Name + "\t" + entity, out var winner))
+                    {
+                        request = (winner.Spec, original.Entities, original.Set, original.Name, winner.Type, winner.IdsType, original.Scope);
+                    }
+
+                    bool several = typesPerProperty[request.Set + "\t" + request.Name].Count > 1;
+                    bool plain = (!several || typesPerProperty[request.Set + "\t" + request.Name][0].Type == request.Type)
+                                 && !clashes.Contains(request.Set + "." + request.Name);
+                    string own = ParameterName(request.Set, request.Name, plain ? null : request.Type, request.Scope);
+                    Guid ownGuid = Fill.ParameterGuid.For(request.Set, request.Name, request.Type, request.Scope == ParameterScope.Type);
+                    bool tied = components.ContainsKey(request.Set + "\t" + request.Scope + "\t" + entity);
                     // link: the exporter reads the Revit parameter by name; without a link, the plugin parameter. In 2027 the set
                     // is one group for every entity of every specification that uses it, so a parameter name there would be read
                     // on all of them (a wall would get the roof's "Area"): the link is copied to the plugin parameter instead,
                     // which exists only in the categories that received it (Fill In Parameters and Export write the copy)
-                    string? existing = format == MappingFormat.PerPropertySet ? null : profile.MappedParameter(request.Set, request.Name, entity);
+                    string? existing = format == MappingFormat.PerPropertySet || tied ? null : profile.MappedParameter(request.Set, request.Name, entity);
                     string parameter = existing ?? own;
                     Guid? guid = existing == null ? ownGuid : (Guid?)null;
                     if (!byEntity.TryGetValue(entity, out var list))
@@ -297,7 +385,7 @@ namespace BIMinFormation.Core.Mapping
                 }
             }
 
-            return new ExportMapping(format, byEntity, entities, warnings.Distinct().ToList(), dominant, customPairs, clashes);
+            return new ExportMapping(format, byEntity, entities, warnings.Distinct().ToList(), dominant, customPairs, clashes, components, catalog);
         }
 
         /// <summary>

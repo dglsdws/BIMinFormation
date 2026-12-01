@@ -37,6 +37,13 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Data type required by the .ids for each (set, property).</summary>
         public IReadOnlyDictionary<string, string> DataTypes { get; }
 
+        /// <summary>Properties of Qto_ColumnBaseQuantities the specifications in use ask (see <see cref="DroppedWeight"/>).</summary>
+        private readonly List<string> _columnQuantities;
+
+        /// <summary>Why a weight given in the Qto parameter does not reach the IFC (the 2027 column); <c>null</c> when it does.</summary>
+        public string? DroppedWeight(string? entity, string propertySet, string property) =>
+            ValueOrigins.DropsGivenWeight(Exporter, entity, propertySet, property, _columnQuantities);
+
         private static InstalledParameters? _installed;
 
         public static InstalledParameters Installed => _installed ??= InstalledParameters.Load();
@@ -67,7 +74,11 @@ namespace BIMinFormation.Revit.Services
             Format = MappingFormats.ForRevitYear(exporter.Year); // the format of the Revit exporter in use
             // only the specifications in use in the model (or all, by the option or before the first computation)
             Mapping = ExportMapping.Build(profile.MappedSpecifications(library.Specifications), schema, exporter, profile, Format);
-            Reader = new ModelReader((s, p) => DataTypes.TryGetValue(s + "/" + p, out var t) ? t : null, Mapping, SchemaCatalog);
+            _columnQuantities = profile.MappedSpecifications(library.Specifications)
+                .SelectMany(s => s.Applicability.Facets.Concat(s.Requirements.Facets)).OfType<PropertyFacet>()
+                .Where(f => f.PropertySet is SimpleValue { Text: "Qto_ColumnBaseQuantities" } && f.BaseName is SimpleValue)
+                .Select(f => ((SimpleValue)f.BaseName).Text).Distinct().ToList();
+            Reader = new ModelReader((s, p) => DataTypes.TryGetValue(s + "/" + p, out var t) ? t : null, Mapping, SchemaCatalog, DroppedWeight);
         }
 
         /// <summary>Document profile; without a profile in the .rvt, a new profile with the folder from the preferences.</summary>

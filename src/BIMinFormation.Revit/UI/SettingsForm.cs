@@ -8,7 +8,6 @@ using BIMinFormation.Core.Profile;
 using BIMinFormation.Exporter;
 using ComboBox = System.Windows.Forms.ComboBox;
 using Form = System.Windows.Forms.Form;
-using Panel = System.Windows.Forms.Panel;
 using TextBox = System.Windows.Forms.TextBox;
 using BIMinFormation.Ids;
 
@@ -80,7 +79,11 @@ namespace BIMinFormation.Revit.UI
                 layout.Controls.Add(extra ?? new Label());
             }
 
-            Row(Tr.T("Pasta dos .ids:"), _folder, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickFolder()));
+            // a folder (read recursively) or .ids files picked directly (the folder dialog does not show the files)
+            var pickers = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            pickers.Controls.Add(UiKit.Button(Tr.T("Pasta..."), (s, e) => PickFolder()));
+            pickers.Controls.Add(UiKit.Button(Tr.T("Arquivos .ids..."), (s, e) => PickFiles()));
+            Row(Tr.T("Pasta dos .ids:"), _folder, pickers, 72);
             var checkButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             checkButtons.Controls.Add(UiKit.Button(Tr.T("Marcar todos"), (s, e) => CheckAll(true)));
             checkButtons.Controls.Add(UiKit.Button(Tr.T("Desmarcar todos"), (s, e) => CheckAll(false)));
@@ -233,6 +236,23 @@ namespace BIMinFormation.Revit.UI
                 Profile.IdsFiles = new List<string>();
                 LoadFiles();
             }
+        }
+
+        /// <summary>One or more .ids files: the folder becomes the one they share, and only they stay checked.</summary>
+        private void PickFiles()
+        {
+            using var picker = new OpenFileDialog
+            {
+                Title = Tr.T("Arquivos .ids recebidos"),
+                Filter = Tr.T("Arquivos IDS (*.ids)|*.ids|Todos os arquivos (*.*)|*.*"),
+                Multiselect = true,
+                InitialDirectory = Directory.Exists(_folder.Text) ? _folder.Text : "",
+            };
+            if (picker.ShowDialog(this) != DialogResult.OK || picker.FileNames.Length == 0) return;
+            var (folder, files) = ProjectProfile.FromPickedFiles(picker.FileNames);
+            _folder.Text = folder;
+            Profile.IdsFiles = files;
+            LoadFiles();
         }
 
         private void PickParameters()

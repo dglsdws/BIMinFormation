@@ -256,9 +256,22 @@ namespace BIMinFormation.Ids
                 var templates = _schemas.Select(s => s.PropertySet(pset.Text)).Where(t => t != null).ToList();
                 if (templates.Count == 0)
                 {
-                    Warning(DiagnosticCodes.UnknownStandardSet,
-                        "'" + pset.Text + Tr.T("' usa o prefixo dos conjuntos padrão, mas não existe em ") + Versions(_schemas)
-                        + Tr.T(". O exportador do Revit trata como conjunto do usuário."), facet.Line);
+                    // the Pset_ prefix is reserved for the standard sets (IDS 1.0; the official audit refuses it, error 401);
+                    // an unknown Qto_ name stays a warning (the official audit accepts it)
+                    if (pset.Text.StartsWith("Pset_", StringComparison.Ordinal))
+                    {
+                        Error(DiagnosticCodes.ReservedStandardPrefix,
+                            "'" + pset.Text + Tr.T("' usa o prefixo Pset_, reservado aos conjuntos padrão, mas não existe em ") + Versions(_schemas)
+                            + Tr.T(" (nome escrito errado?). A auditoria da buildingSMART recusa; o exportador do Revit trata como conjunto do usuário."),
+                            facet.Line);
+                    }
+                    else
+                    {
+                        Warning(DiagnosticCodes.UnknownStandardSet,
+                            "'" + pset.Text + Tr.T("' usa o prefixo dos conjuntos padrão, mas não existe em ") + Versions(_schemas)
+                            + Tr.T(". O exportador do Revit trata como conjunto do usuário."), facet.Line);
+                    }
+
                     return;
                 }
 
@@ -271,12 +284,34 @@ namespace BIMinFormation.Ids
                     return;
                 }
 
-                if (facet.DataType != null && properties.All(p => p!.DataType != null && p.DataType != facet.DataType))
+                // a table value has two types (defining and defined): the catalog keeps one, so it is not compared
+                if (facet.DataType != null && properties.All(p => p!.DataType != null && p.DataType != facet.DataType && p.TemplateType != "P_TABLEVALUE"))
                 {
-                    Warning(DiagnosticCodes.StandardDataTypeMismatch,
+                    Error(DiagnosticCodes.StandardDataTypeInvalid,
                         pset.Text + "." + property.Text + Tr.T(" é ")
                         + string.Join("/", properties.Select(p => p!.DataType).Distinct())
-                        + Tr.T(" no padrão, mas o IDS pede ") + facet.DataType + ".", facet.Line);
+                        + Tr.T(" no padrão, mas o IDS pede ") + facet.DataType + Tr.T(" (a auditoria da buildingSMART recusa).") , facet.Line);
+                }
+
+                // an enumerated standard property: the value must be one of the list (the official audit refuses another)
+                var lists = properties.Where(p => p!.EnumerationValues.Count > 0).ToList();
+                if (lists.Count > 0)
+                {
+                    var allowed = new HashSet<string>(lists.SelectMany(p => p!.EnumerationValues), StringComparer.OrdinalIgnoreCase);
+                    var given = facet.Value switch
+                    {
+                        SimpleValue simple => new List<string> { simple.Text },
+                        RestrictionValue restriction => restriction.Enumerations.ToList(),
+                        _ => new List<string>(),
+                    };
+                    foreach (string outside in given.Where(v => !allowed.Contains(v)))
+                    {
+                        Error(DiagnosticCodes.ValueNotInStandardList,
+                            Tr.T("Valor '") + outside + Tr.T("' fora da lista de ") + pset.Text + "." + property.Text + " ("
+                            + string.Join(", ", allowed.Take(8)) + (allowed.Count > 8 ? "…" : "") + ")"
+                            + (outside.Contains("|") ? Tr.T(": a barra não separa opções num valor simples (use uma lista no .ids)") : "")
+                            + Tr.T("; nenhum elemento atende."), facet.Line);
+                    }
                 }
 
                 // without a dataType the value is compared with the standard type: 'True' is not an IDS boolean (NL)
@@ -353,8 +388,8 @@ namespace BIMinFormation.Ids
                         CheckRegexes(attribute.Value);
                         if (attribute.Name is SimpleValue { Text: "" })
                         {
-                            Warning(DiagnosticCodes.EmptyName,
-                                Tr.T("attribute com nome vazio: a exigência só pode ser entendida pelo texto de ") +
+                            Error(DiagnosticCodes.EmptyFacetName,
+                                Tr.T("attribute com nome vazio: nenhum modelo atende (a auditoria da buildingSMART recusa); a intenção só pelo texto de ") +
                                 "instructions" + Describe(attribute.Instructions) + ".", attribute.Line);
                         }
 
@@ -409,7 +444,7 @@ namespace BIMinFormation.Ids
 
                 if (property.PropertySet is SimpleValue { Text: "" } || property.BaseName is SimpleValue { Text: "" })
                 {
-                    Warning(DiagnosticCodes.EmptyName, Tr.T("property com propertySet ou baseName vazio."), property.Line);
+                    Error(DiagnosticCodes.EmptyFacetName, Tr.T("property com propertySet ou baseName vazio: nenhum modelo atende."), property.Line);
                 }
 
                 if (property.DataType == null)
@@ -456,6 +491,14 @@ namespace BIMinFormation.Ids
                         break;
 
                     case RestrictionValue restriction:
+                        // a URI is compared as xs:anyURI (official audit error 303 for xs:string)
+                        if (string.Equals(dataType, "IFCURIREFERENCE", StringComparison.OrdinalIgnoreCase) && restriction.Base != null
+                            && !restriction.Base.EndsWith("anyURI", StringComparison.Ordinal))
+                        {
+                            Error(DiagnosticCodes.RestrictionBaseMismatch,
+                                Tr.T("A restrição de IFCURIREFERENCE tem base ") + restriction.Base + Tr.T("; o IDS 1.0 pede xs:anyURI."), line);
+                        }
+
                         if (restriction.Patterns.Count > 0 && kind != IfcValueKind.String)
                         {
                             Error(DiagnosticCodes.PatternOnNonString,

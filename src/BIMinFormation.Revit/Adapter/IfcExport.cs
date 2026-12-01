@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Autodesk.Revit.DB;
 using BIMinFormation.Ids;
 
@@ -48,16 +50,52 @@ namespace BIMinFormation.Revit.Adapter
             });
         }
 
+        /// <summary>
+        /// Warnings the exporter raised in the last export, with the categories of the elements (e.g. "An unexpected error
+        /// occurred while exporting these elements" for text notes of the Snowdon Towers sample, which are not exported).
+        /// The plugin exports are temporary (IFC check, tests): the warnings go to the result instead of a Revit window.
+        /// </summary>
+        public static IReadOnlyList<string> LastWarnings { get; private set; } = Array.Empty<string>();
+
+        /// <summary>An export of the plugin is running (its warnings go to <see cref="LastWarnings"/>).</summary>
+        public static bool Exporting { get; private set; }
+
         public static string Export(Document document, string folder, string name, IFCExportOptions options,
             Action<Document>? prepare = null)
         {
             Directory.CreateDirectory(folder);
-            using (var transaction = new Transaction(document, Tr.T("BIMinFormation: exportação IFC")))
+            var warnings = new List<string>();
+            void Quiet(object? sender, Autodesk.Revit.DB.Events.FailuresProcessingEventArgs e)
             {
-                transaction.Start();
-                prepare?.Invoke(document);
-                document.Export(folder, name, options);
-                transaction.RollBack();
+                var accessor = e.GetFailuresAccessor();
+                if (!accessor.GetDocument().Equals(document)) return;
+                foreach (var failure in accessor.GetFailureMessages().Where(f => f.GetSeverity() == FailureSeverity.Warning).ToList())
+                {
+                    var categories = failure.GetFailingElementIds().Select(id => document.GetElement(id)?.Category?.Name ?? id.IdValue().ToString())
+                        .Distinct().ToList();
+                    warnings.Add(failure.GetDescriptionText() + (categories.Count > 0 ? " (" + string.Join(", ", categories) + ")" : ""));
+                    accessor.DeleteWarning(failure);
+                }
+            }
+
+            document.Application.FailuresProcessing += Quiet;
+            Exporting = true;
+            try
+            {
+                using (var transaction = new Transaction(document, Tr.T("BIMinFormation: exportação IFC")))
+                {
+                    transaction.Start();
+                    prepare?.Invoke(document);
+                    document.Export(folder, name, options);
+                    transaction.RollBack();
+                }
+            }
+            finally
+            {
+                document.Application.FailuresProcessing -= Quiet;
+                Exporting = false;
+                LastWarnings = warnings.GroupBy(w => w).Select(g => g.Key + (g.Count() > 1 ? " ×" + g.Count() : "")).ToList();
+                foreach (string warning in LastWarnings) Log.Info("Exporter warning: " + warning);
             }
 
             return Path.Combine(folder, name.EndsWith(".ifc") ? name : name + ".ifc");

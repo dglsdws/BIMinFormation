@@ -103,9 +103,20 @@ namespace BIMinFormation.Core.Prevalidation
 
         private static void Line(StringBuilder csv, params string[] fields)
         {
-            csv.Append(string.Join(";", fields.Select(f => f.IndexOfAny(new[] { ';', '"', '\n', '\r' }) >= 0
-                ? "\"" + f.Replace("\"", "\"\"") + "\""
-                : f))).Append("\r\n");
+            csv.Append(string.Join(";", fields.Select(Field))).Append("\r\n");
+        }
+
+        /// <summary>
+        /// One CSV cell. Names come from the model and the .ids: a text that Excel would take as a formula (starting with
+        /// =, +, @, a tab or a minus that is not a number) gets an apostrophe in front and is quoted (CSV injection, OWASP).
+        /// </summary>
+        internal static string Field(string text)
+        {
+            bool formula = text.Length > 0 && (text[0] == '=' || text[0] == '+' || text[0] == '@' || text[0] == '\t'
+                                               || (text[0] == '-' && !double.TryParse(text, NumberStyles.Float,
+                                                   CultureInfo.InvariantCulture, out _)));
+            if (formula) text = "'" + text;
+            return formula || text.IndexOfAny(new[] { ';', '"', '\n', '\r' }) >= 0 ? "\"" + text.Replace("\"", "\"\"") + "\"" : text;
         }
 
         private static string Text(CheckStatus status) => status == CheckStatus.Pass ? Tr.T("passa") : status == CheckStatus.Fail ? Tr.T("falha") : Tr.T("a conferir");

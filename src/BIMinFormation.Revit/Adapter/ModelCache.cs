@@ -13,7 +13,8 @@ namespace BIMinFormation.Revit.Adapter
     /// State of each element kept between reads: going through the parameters of every element costs ~1 ms per element in
     /// the Revit API, and the panel and windows read the model again on every change. Through DocumentChanged only the
     /// elements that were changed, created or had their type changed are read again; a different profile, specification
-    /// set, schema or format (the way of reading changes) reads everything again.
+    /// set, schema or format (the way of reading changes) reads everything again. The specification set is the library
+    /// instance: PluginContext loads it again when a .ids file changes on disk, and the data types read come from it.
     /// </summary>
     public static class ModelCache
     {
@@ -21,6 +22,7 @@ namespace BIMinFormation.Revit.Adapter
         {
             public Document Document = null!;
             public string Key = "";
+            public object? Library;
             public bool AllDirty = true;
             public readonly Dictionary<long, ElementState> States = new Dictionary<long, ElementState>();
             public readonly Dictionary<long, long> TypeOf = new Dictionary<long, long>();
@@ -68,7 +70,7 @@ namespace BIMinFormation.Revit.Adapter
         /// <summary>The model as the IFC will see it, reading again only what changed since the last read of this document.</summary>
         public static ModelState Read(Document document, PluginContext context)
         {
-            string key = context.Profile.ToJson() + "|" + context.Schema + "|" + context.Format + "|" + context.Library.Specifications.Count;
+            string key = context.Profile.ToJson() + "|" + context.Schema + "|" + context.Format;
             var entry = Find(document);
             if (entry == null)
             {
@@ -76,9 +78,10 @@ namespace BIMinFormation.Revit.Adapter
                 Entries.Add(entry);
             }
 
-            if (entry.Key != key)
+            if (entry.Key != key || !ReferenceEquals(entry.Library, context.Library))
             {
                 entry.Key = key;
+                entry.Library = context.Library;
                 entry.AllDirty = true;
             }
 
@@ -104,7 +107,7 @@ namespace BIMinFormation.Revit.Adapter
             entry.AllDirty = false;
             LastReadCount = toRead.Count;
             var present = new HashSet<long>(elements.Select(e => e.Id.IdValue()));
-            foreach (int gone in entry.States.Keys.Where(k => !present.Contains(k)).ToList())
+            foreach (long gone in entry.States.Keys.Where(k => !present.Contains(k)).ToList())
             {
                 entry.States.Remove(gone);
                 entry.TypeOf.Remove(gone);

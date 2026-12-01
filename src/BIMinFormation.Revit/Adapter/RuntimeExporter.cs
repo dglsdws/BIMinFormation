@@ -18,7 +18,14 @@ namespace BIMinFormation.Revit.Adapter
     {
         private static ExporterCatalog? _current;
 
-        public static string Source { get; private set; } = "";
+        private static string? _installedDll;
+        private static int? _embeddedYear;
+
+        /// <summary>Where the catalog came from, in the current language (the language can change while Revit is open).</summary>
+        public static string Source =>
+            _installedDll != null ? Tr.T("instalação (") + _installedDll + ")"
+            : _embeddedYear != null ? Tr.T("catálogo embutido (Revit ") + _embeddedYear + ")"
+            : "";
 
         public static ExporterCatalog Current => _current ??= Load();
 
@@ -34,7 +41,7 @@ namespace BIMinFormation.Revit.Adapter
                 var lines = ExporterCatalogBuilder.Lines(year, version, Enum.GetNames(typeof(IFCVersion)), propertyTypes, revitFolder);
                 using var reader = new StringReader(ExporterCatalogBuilder.Text(lines));
                 var catalog = ExporterCatalog.Parse(reader);
-                Source = Tr.T("instalação (") + exporterDll + ")";
+                _installedDll = exporterDll;
                 Log.Info("IFC exporter read from the installation: " + version + "; IFC versions: " + string.Join(", ", catalog.IfcVersions)
                          + "; " + catalog.PropertyTypes.Count + " types; " + catalog.StandardParameters.Count() + " standard parameters.");
                 return catalog;
@@ -43,7 +50,7 @@ namespace BIMinFormation.Revit.Adapter
             {
                 int embedded = ExporterCatalog.AvailableYears.Contains(int.Parse(year)) ? int.Parse(year) : ExporterCatalog.AvailableYears.Max();
                 Log.Error("Could not read the installed IFC exporter; using the embedded catalog of Revit " + embedded + ".", ex);
-                Source = Tr.T("catálogo embutido (Revit ") + embedded + ")";
+                _embeddedYear = embedded;
                 return ExporterCatalog.For(embedded);
             }
         }

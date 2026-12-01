@@ -78,9 +78,12 @@ namespace BIMinFormation.Core.Mapping
                     var properties = bySet.OrderBy(p => order[p.PropertySet + "\t" + p.Name + "\t" + p.Scope + "\t" + p.PropertyType])
                         .Select(p => actualName?.Invoke(p) is { } real && real != p.Parameter ? p.WithParameter(real) : p)
                         .ToList();
-                    // 2023 to 2026: one group per set of entities with the same properties; 2027: one group per property set
+                    // 2023 to 2026: one group per set of entities with the same properties, and one for entities tied by subtype
+                    // (the exporter applies a group to the subtypes too); 2027: one group per property set
                     bool perSet = mapping.Format == MappingFormat.PerPropertySet;
-                    string signature = perSet ? "" : string.Join("\n", properties.Select(p => p.Signature));
+                    string? component = perSet ? null : mapping.ComponentOf(bySet.Key.PropertySet, bySet.Key.Scope, entity);
+                    bool merge = perSet || component != null;
+                    string signature = perSet ? "" : component != null ? "subtipos:" + component : string.Join("\n", properties.Select(p => p.Signature));
                     var group = groups.FirstOrDefault(g => g.Set == bySet.Key.PropertySet && g.Scope == bySet.Key.Scope && g.Signature == signature);
                     string name = bySet.Key.Scope == ParameterScope.Type ? TypeEntity(entity, catalog) : entity;
                     if (group.Entities == null)
@@ -90,7 +93,7 @@ namespace BIMinFormation.Core.Mapping
                     else
                     {
                         if (!group.Entities.Contains(name)) group.Entities.Add(name);
-                        if (perSet)
+                        if (merge)
                         {
                             group.Properties.AddRange(properties.Where(p => !group.Properties.Any(x => x.Name == p.Name)));
                         }

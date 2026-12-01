@@ -54,6 +54,7 @@ namespace BIMinFormation.Revit.UI
         private readonly Label _footer = new Label();
         private readonly Button _back;
         private PrevalidationResult _result;
+        private string? _multistory; // stairs the exporter repeats per level (ExportService.MultistoryWarning)
         private Dictionary<string, ElementInfo> _infos = new Dictionary<string, ElementInfo>();
         private readonly string _project;
         private bool _filling;
@@ -66,6 +67,7 @@ namespace BIMinFormation.Revit.UI
             : base(application, document, queue, context)
         {
             _result = result;
+            _multistory = ExportService.MultistoryWarning(document);
             _project = document.Title;
             UiKit.Setup(this, Tr.T("BIMinFormation — Pré-validação — ") + Document.Title, new Size(1200, 680));
             StartPosition = FormStartPosition.CenterScreen;
@@ -146,7 +148,7 @@ namespace BIMinFormation.Revit.UI
             // the colors are saved in the view: when the window closes, the original appearance comes back
             FormClosed += (s, e) =>
             {
-                if (_colors.IsActive) Queue.Enqueue(Tr.T("limpar as cores"), app => UpdateColors(app, false));
+                if (_colors.IsActive && !DocumentClosed) Queue.Enqueue(Tr.T("limpar as cores"), app => UpdateColors(app, false));
             };
             _specs.SelectionChanged += (s, e) =>
             {
@@ -268,6 +270,7 @@ namespace BIMinFormation.Revit.UI
         {
             Context = PluginContext.Create(Document, out _) ?? Context;
             _result = PrevalidationService.Run(Document, Context);
+            _multistory = ExportService.MultistoryWarning(Document);
             _infos = PrevalidationService.Infos(Document);
             FillSpecs();
             if (_colorView.Checked) UpdateColors(application, true);
@@ -354,11 +357,18 @@ namespace BIMinFormation.Revit.UI
                 var notes = new List<string> { probe.Decided + Tr.T(" verificação(ões) decidida(s) pelo IFC (") + probe.Resolved + Tr.T(" estavam a conferir)") };
                 if (probe.NotExported > 0) notes.Add(probe.NotExported + Tr.T(" não saíram no IFC"));
                 if (probe.NotApplicableInIfc > 0) notes.Add(probe.NotApplicableInIfc + Tr.T(" fora da ficha no IFC"));
+                if (probe.Copies > 0) notes.Add(probe.Copies + Tr.T(" em cópias que o exportador faz (ex.: escada de vários pavimentos)"));
+                if (probe.ExporterWarnings.Count > 0)
+                {
+                    notes.Add(Tr.T("avisos do exportador do Revit: ") + string.Join("; ", probe.ExporterWarnings.Take(3))
+                              + (probe.ExporterWarnings.Count > 3 ? "…" : ""));
+                }
                 _footer.Text = string.Join("; ", notes) + Tr.T(". \"Voltar ao modelo\" mostra o resultado só do modelo.");
             }
             else
             {
-                _footer.Text = Tr.T("Ok no modelo: só faltam quantidades do exportador. Duplo clique aproxima.");
+                _footer.Text = Tr.T("Ok no modelo: só faltam quantidades do exportador. Duplo clique aproxima.")
+                               + (_multistory != null ? " " + _multistory : "");
             }
             FillElements();
         }

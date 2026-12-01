@@ -32,7 +32,16 @@ namespace BIMinFormation.Core.Classification
     /// </summary>
     public sealed class ClassificationAction
     {
-        public Specification Specification { get; }
+        /// <summary>
+        /// The specification picked by identity (BIM PR EOI); <c>null</c> when the action only sets the entity and/or
+        /// classification codes (a .ids whose specifications apply by entity, see <see cref="ClassificationScheme"/>).
+        /// </summary>
+        public Specification? Specification { get; }
+
+        /// <summary>What the action is, for the screen: the specification, or the entity and codes.</summary>
+        public string Label => Specification?.Name
+                               ?? string.Join(" · ", new[] { Entity == null ? null : Entity + (PredefinedType != null ? "." + (ObjectType ?? PredefinedType) : "") }
+                                   .Concat(ClassificationCodes).Where(t => t != null));
 
         /// <summary>Entity spelled as in the schema (e.g. <c>IfcWall</c>); <c>null</c> if the specification does not define one.</summary>
         public string? Entity { get; }
@@ -67,7 +76,7 @@ namespace BIMinFormation.Core.Classification
 
         private readonly IfcSchemaCatalog _catalog;
 
-        private ClassificationAction(Specification specification, IfcSchemaCatalog catalog, string? entity, string? predefinedType,
+        private ClassificationAction(Specification? specification, IfcSchemaCatalog catalog, string? entity, string? predefinedType,
             string? objectType, IReadOnlyList<string>? choices, IReadOnlyList<IdentityWrite> properties,
             IReadOnlyDictionary<string, string> attributes, IReadOnlyList<string> classificationCodes, IReadOnlyList<string> problems)
         {
@@ -107,6 +116,70 @@ namespace BIMinFormation.Core.Classification
 
         /// <summary>Value of the <c>IFC_EXPORT_ELEMENT_AS</c> parameter (the entity; the predefined type goes separately).</summary>
         public string? ExportAs => Entity;
+
+        /// <summary>
+        /// Name of the type object with USERDEFINED (<c>IfcElementType</c> of the Revit type): the IDS reads the predefined type
+        /// of a typed element from its type, and the Revit exporter writes there the type parameter <c>IfcElementType</c> or,
+        /// without it, the family name (measured in Revit 2026 and 2027).
+        /// </summary>
+        public string? ElementType => PredefinedType == "USERDEFINED" ? ObjectType : null;
+
+        /// <summary>
+        /// The same action writing the value as USERDEFINED with the value as name: for a value the exporter does not write
+        /// (Revit: the IFC 4.3 door values BOOM_BARRIER and TURNSTILE). The IDS accepts it (USERDEFINED is read by name).
+        /// </summary>
+        public ClassificationAction AsUserDefined() =>
+            PredefinedType == null || PredefinedType == "USERDEFINED"
+                ? this
+                : new ClassificationAction(Specification, _catalog, Entity, "USERDEFINED", PredefinedType, PredefinedTypeChoices,
+                    Properties, Attributes, ClassificationCodes, Problems);
+
+        /// <summary>
+        /// Only the entity and predefined type (a .ids whose specifications apply by entity): what the element is in the IFC.
+        /// A predefined type the schema lacks goes as USERDEFINED with the name, as for a specification.
+        /// </summary>
+        public static ClassificationAction ForEntity(string entity, string? predefinedType, IfcSchemaVersion schema)
+        {
+            var catalog = IfcSchemaCatalog.For(schema);
+            string name = catalog.Entity(entity)?.Name ?? entity;
+            var resolved = predefinedType == null ? (Predefined: (string?)null, ObjectType: (string?)null) : Resolve(catalog, name, predefinedType);
+            return new ClassificationAction(null, catalog, name, resolved.Predefined, resolved.ObjectType, null, Array.Empty<IdentityWrite>(),
+                new Dictionary<string, string>(StringComparer.Ordinal), Array.Empty<string>(), Array.Empty<string>());
+        }
+
+        /// <summary>
+        /// The row's choices together: the identity specification (it sets the entity it asks), otherwise the entity chosen
+        /// by itself, plus a classification code per system (<c>system → code</c>; a code given here replaces the one of the
+        /// specification for the same system). <c>null</c> when there is nothing to write.
+        /// </summary>
+        public static ClassificationAction? Compose(ClassificationAction? identity, ClassificationAction? entity,
+            IReadOnlyDictionary<string, string>? codes, IfcSchemaVersion schema)
+        {
+            var given = (codes ?? new Dictionary<string, string>()).Where(c => !string.IsNullOrWhiteSpace(c.Value))
+                .Select(c => (c.Key.Length == 0 ? "" : "[" + c.Key + "]") + c.Value.Trim()).ToList();
+            var basis = identity != null && (identity.Entity != null || entity == null) ? identity : entity ?? identity;
+            if (basis == null && given.Count == 0) return null;
+            if (basis == null) basis = new ClassificationAction(null, IfcSchemaCatalog.For(schema), null, null, null, null,
+                Array.Empty<IdentityWrite>(), new Dictionary<string, string>(StringComparer.Ordinal), Array.Empty<string>(), Array.Empty<string>());
+
+            // the identity specification without an entity of its own takes the one chosen by itself
+            var properties = identity != null && basis != identity ? identity.Properties : basis.Properties;
+            var attributes = identity != null && basis != identity ? identity.Attributes : basis.Attributes;
+            var problems = identity != null && basis != identity ? identity.Problems.Where(p => p != Tr.T("A ficha aceita mais de uma entidade: escolha a entidade à mão.")).ToList()
+                : basis.Problems;
+            var systems = new HashSet<string>(codes?.Where(c => !string.IsNullOrWhiteSpace(c.Value)).Select(c => c.Key) ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            var kept = basis.ClassificationCodes.Concat(identity != null && basis != identity ? identity.ClassificationCodes : Enumerable.Empty<string>())
+                .Where(c => !systems.Contains(SystemOf(c))).ToList();
+            return new ClassificationAction(identity?.Specification, basis._catalog, basis.Entity, basis.PredefinedType, basis.ObjectType,
+                basis.PredefinedTypeChoices, properties, attributes, kept.Concat(given).Distinct().ToList(), problems);
+        }
+
+        /// <summary>System of a code in the exporter format (<c>[NL/SfB]21.22</c> → <c>NL/SfB</c>; without brackets, empty).</summary>
+        public static string SystemOf(string code)
+        {
+            int close = code.IndexOf(']');
+            return code.StartsWith("[", StringComparison.Ordinal) && close > 0 ? code.Substring(1, close - 1) : "";
+        }
 
         public static ClassificationAction For(Specification specification, IfcSchemaVersion schema)
         {
@@ -185,7 +258,7 @@ namespace BIMinFormation.Core.Classification
                 }
             }
 
-            if (properties.Count == 0 && attributes.Count == 0 && codes.Count == 0 && entity == null)
+            if (properties.Count == 0 && attributes.Count == 0 && codes.Count == 0 && entity == null && entityFacet == null)
             {
                 problems.Add(Tr.T("A ficha não tem identidade que a Classificação possa gravar."));
             }

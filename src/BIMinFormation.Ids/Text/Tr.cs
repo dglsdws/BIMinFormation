@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -9,7 +8,7 @@ namespace BIMinFormation.Ids
 {
     /// <summary>
     /// Interface languages: Brazilian Portuguese (the text in the code) and English (<c>Text/en.txt</c>, embedded). Every
-    /// visible phrase goes through <see cref="T"/> or <see cref="F"/>; without a translation the Portuguese text is kept.
+    /// visible phrase goes through <see cref="T"/> (or is marked with <see cref="N"/>); without a translation the Portuguese text is kept.
     /// The logs are in English.
     /// </summary>
     public static class Tr
@@ -30,10 +29,6 @@ namespace BIMinFormation.Ids
 
         /// <summary>Marks a phrase for translation without translating it now (translated later with <see cref="T"/>).</summary>
         public static string N(string portuguese) => portuguese;
-
-        /// <summary>Phrase with values (<c>{0}</c>, <c>{1}</c>…), translated and filled in.</summary>
-        public static string F(string portuguese, params object?[] values) =>
-            string.Format(CultureInfo.InvariantCulture, T(portuguese), values);
 
         /// <summary>English translations (for the completeness tests).</summary>
         public static IReadOnlyDictionary<string, string> EnglishDictionary => EnglishTexts.Value;
@@ -56,8 +51,6 @@ namespace BIMinFormation.Ids
 
             return result;
         }
-
-        public static string Escape(string text) => text.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\t", "\\t").Replace("\r", "");
 
         private static string Unescape(string text)
         {

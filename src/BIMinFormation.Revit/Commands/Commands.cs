@@ -8,8 +8,6 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using BIMinFormation.Core.Mapping;
-using BIMinFormation.Core.Profile;
-using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Adapter;
 using BIMinFormation.Revit.Services;
@@ -121,6 +119,9 @@ namespace BIMinFormation.Revit.Commands
 
                 var context = Commanding.Context(commandData.Application);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
+                // the mapping of the specifications in use (on a new model the list did not exist and the mapping took the whole
+                // folder: type conflicts with specifications no element uses, Snowdon Towers sample)
+                context = SpecificationUse.Refresh(commandData.Application.ActiveUIDocument.Document, context);
                 var rows = FillService.BuildRows(commandData.Application.ActiveUIDocument.Document, context);
                 new FillForm(commandData.Application, commandData.Application.ActiveUIDocument.Document, Commanding.Queue, context, rows).ShowNonModal();
                 return Result.Succeeded;
@@ -152,6 +153,7 @@ namespace BIMinFormation.Revit.Commands
                 var context = Commanding.Context(commandData.Application);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
                 var document = commandData.Application.ActiveUIDocument.Document;
+                context = SpecificationUse.Refresh(document, context); // the mapping of the specifications in use, as Fill and Export
                 var result = PrevalidationService.Run(document, context);
                 new PrevalidationForm(commandData.Application, document, Commanding.Queue, context, result).ShowNonModal();
                 return Result.Succeeded;
