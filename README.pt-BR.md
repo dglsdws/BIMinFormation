@@ -13,7 +13,9 @@ em inglês.
 - **Classificação**: indica, para cada elemento, a ficha do `.ids` que vale para ele (entidade IFC, tipo predefinido,
   identificação).
 - **Preencher Parâmetros**: mostra o que cada ficha exige do elemento e grava os valores nos parâmetros do Revit,
-  inclusive do edifício, do terreno e do projeto (Informações do projeto).
+  inclusive do edifício, do terreno e do projeto (Informações do projeto). O botão **Informações do projeto** edita os
+  campos de projeto, edifício e autoria que todo IFC leva, mostrando onde cada um sai; **Desagrupar...** libera os
+  elementos de grupos de modelo cujos valores o Revit só muda em Editar grupo.
 - **Pré-validação**: confere as fichas no modelo antes de exportar (passa, falha, a conferir) e, com **Conferir no IFC**,
   exporta um IFC temporário e avalia as fichas nele. Gera pendências em CSV, BCF e relatório.
 - **Exportar IFC**: abre a exportação IFC do Revit com a configuração que as fichas pedem (versão IFC, quantidades,

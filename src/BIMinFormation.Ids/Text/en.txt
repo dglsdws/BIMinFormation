@@ -526,8 +526,10 @@ yyyy-MM-dd HH:mm	yyyy-MM-dd HH:mm
  (vale para outro tipo; a ficha pede conjuntos de outro tipo)	 (it applies to another type; the specification asks for sets of another type)
  fichas	 specifications
  para 	 for 
+(vale para todas as cópias)	(applies to every copy)
 ), e esta ficha pede 	), and this specification requires 
 : o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não 	: Revit does not let a length, angle, number, integer or yes/no parameter 
+: o exportador não calculou esta quantidade para ele, e o Revit não deixa 	: the exporter did not calculate this quantity for it, and Revit does not let 
 BIMinFormation: Preencher Parâmetros	BIMinFormation: Fill In Parameters
 Booleano	Boolean
 Comprimento (m)	Length (m)
@@ -552,6 +554,7 @@ conflito entre fichas: 	conflict between specifications:
 defina o código na Classificação (coluna 	set the code in the Classification (column 
 do sistema	of the system
 em grupo	in group
+informá-la em cada cópia do grupo. Use "Desagrupar..." (embaixo) ou informe em Editar grupo	you give it in each copy of the group. Use "Ungroup..." (below) or give it in Edit Group
 inválido	invalid
 manual	manual
 não exportável	not exportable
@@ -565,11 +568,14 @@ pendente	pending
 peso calculado: 	calculated weight: 
 proibido	prohibited
 qualquer sistema	any system
-ter valor próprio em cada cópia do grupo. Preencha em Editar grupo (vale para todas as cópias) ou desagrupe o elemento	hold its own value in each copy of the group. Fill it in Edit Group (applies to every copy) or ungroup the element
+ter valor próprio em cada cópia do grupo. Use "Desagrupar..." (embaixo) ou preencha em Editar grupo 	have its own value in each copy of the group. Use "Ungroup..." (below) or fill it in Edit Group 
 vinculado	linked
 vínculo vazio	empty link
 Área (m²)	Area (m²)
 Ângulo (rad)	Angle (rad)
+
+# src/BIMinFormation.Revit/Services/GroupService.cs
+BIMinFormation: desagrupar	BIMinFormation: ungroup
 
 # src/BIMinFormation.Revit/Services/PaneController.cs
 Abra um projeto com o perfil configurado.	Open a project with the profile set up.
@@ -695,8 +701,12 @@ nenhuma ficha vale só por esta entidade	no specification applies by this entity
 # src/BIMinFormation.Revit/UI/FillForm.cs
  (SI, como o IDS pede)	 (SI, as the IDS requires)
  (no tipo)	 (on the type)
+ elemento(s) com valores travados	 element(s) with locked values
  elemento(s) de 	 element(s) of 
  elemento(s). O modelo não é salvo automaticamente. Continuar?	 element(s). The model is not saved automatically. Continue?
+ grupo(s)	 group(s)
+ grupo(s) desagrupado(s). Os elementos já podem ser preenchidos.	 group(s) ungrouped. The elements can now be filled in.
+ grupo(s), 	 group(s), 
  propriedade(s) em 	 property(ies) in 
  recusado(s) (o destino não aceita o valor)	 rejected (the target does not accept the value)
  valor(es) colado(s) em 	 value(s) pasted into 
@@ -725,15 +735,20 @@ Calculado pelo plugin (material do elemento) e regravado a cada Aplicar e Export
 Colar valores	Paste values
 Colar valores (	Paste values (
 Copiar valores	Copy values
+Desagrupar os grupos de modelo	Ungroup the model groups
+Desagrupar...	Ungroup...
 Digite no SI (como o IDS) ou com a unidade: 	Type it in SI (as the IDS) or with the unit: 
 FICHA	SPECIFICATION
 Ficha:	Specification:
 Informações do projeto...	Project Information...
 Instrução do .ids: 	.ids instruction: 
 Na unidade do projeto: 	In the project units: 
+Nenhum elemento selecionado está em grupo, e não há valores travados por grupo.	No selected element is in a group, and no value is locked by a group.
 Nesta versão do Revit o exportador não leva ao IFC uma quantidade informada 	In this Revit version the exporter does not take a given quantity to the IFC 
 No modelo: 	In the model: 
+O Revit só deixa mudar comprimento, número ou sim/não de um elemento de grupo em Editar grupo, que o 	Revit only lets a grouped element's length, number or yes/no change in Edit Group, which the 
 O exportador calcula esta quantidade na exportação. Informar um valor substitui o cálculo em todo IFC 	The exporter calculates this quantity when exporting. Entering a value replaces the calculation in every IFC 
+Os grupos dos elementos selecionados	The groups of the selected elements
 PENDÊNCIAS	PENDING
 PROPRIEDADE	PROPERTY
 Parâmetro: 	Parameter: 
@@ -741,14 +756,20 @@ Peso calculado pelo plugin (volume de cada material × densidade dos recursos f�
 Serão gravadas 	To be written: 
 Só com pendências	Pending only
 TIPO	TYPE
+Todos os grupos com pendência no Preencher	Every group with pending items in Fill In Parameters
 VALOR	VALUE
 Valores: 	Values: 
 Vinculado ao parâmetro do Revit "	Linked to the Revit parameter "
 Vincular ao Revit...	Link to Revit...
+aberto; salve uma cópia antes, se quiser guardar os grupos.	open; save a copy first if you want to keep the groups.
 aplicar o Preencher	apply Fill In Parameters
+desagrupar	ungroup
 exportado depois, e o Revit não deixa o parâmetro voltar a vazio (só o Ctrl+Z desfaz). Informar mesmo assim?	exported afterwards, and Revit does not let the parameter go back to empty (only Ctrl+Z undoes it). Enter it anyway?
 informações do projeto	project information
+no IFC) e são preenchidos como os outros. O modelo perde a propagação: uma mudança futura no grupo 	in the IFC) and are filled like the others. The model loses the propagation: a later change to the group 
+não chega mais a eles, e o IFC deixa de ter os IfcGroup. Desfaz com Ctrl+Z enquanto o arquivo estiver 	no longer reaches them, and the IFC no longer has the IfcGroup. Undo with Ctrl+Z while the file is 
 o exportador leria o parâmetro vinculado em todos os elementos do conjunto).	the exporter would read the linked parameter on every element of the property set).
+plugin não consegue abrir. Desagrupados, os elementos continuam os mesmos (mesmo ID e mesmo GlobalId 	plugin cannot open. Ungrouped, the elements stay the same (same ID and same GlobalId 
 vincular ao Revit	link to Revit
 
 # src/BIMinFormation.Revit/UI/LinkForm.cs

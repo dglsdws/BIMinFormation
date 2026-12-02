@@ -41,6 +41,7 @@ namespace BIMinFormation.Revit.UI
         private readonly ComboBox _spec = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(300) };
         private readonly Button _apply;
         private readonly Button _link;
+        private readonly Button _ungroup;
         private readonly Button _copy;
         private readonly Button _paste;
         private Dictionary<string, string>? _clipboard;
@@ -135,10 +136,12 @@ namespace BIMinFormation.Revit.UI
             _apply = UiKit.Button(Tr.T("Aplicar"), (s, e) => Apply(), 130);
             _link = UiKit.Button(Tr.T("Vincular ao Revit..."), (s, e) => LinkCurrent(), 150);
             _link.Enabled = false;
+            // a value the Revit locks in model groups (length, yes/no…): the groups are ungrouped (user decision, 01/12/2026)
+            _ungroup = UiKit.Button(Tr.T("Desagrupar..."), (s, e) => UngroupLocked(), 130);
             var close = UiKit.Button(Tr.T("Fechar"), (s, e) => Close());
             Controls.Add(split);
             Controls.Add(top);
-            Controls.Add(UiKit.Footer(_footer, _link, _apply, close));
+            Controls.Add(UiKit.Footer(_footer, _ungroup, _link, _apply, close));
             _cells.CurrentCellChanged += (s, e) => _link.Enabled = !Writing && CurrentLinkable() != null;
 
             _search.TextChanged += (s, e) => FillElements();
@@ -199,6 +202,70 @@ namespace BIMinFormation.Revit.UI
             Current = this;
             SetRows(rows);
         }
+
+        /// <summary>
+        /// Ungroups the model groups of the elements whose values the Revit locks there (length, yes/no…: only Edit Group
+        /// changes them, which an add-in cannot enter): the selected elements, or every element pending for that reason.
+        /// The elements stay the same (id, IFC GlobalId); the model loses the group propagation.
+        /// </summary>
+        private void UngroupLocked()
+        {
+            var selected = SelectedRows().Where(r => r.GroupId != ElementId.InvalidElementId).Select(r => r.Id).ToList();
+            var pending = _rows.Where(GroupLocked).Select(r => r.Id).ToList();
+            Queue.Enqueue(Tr.T("desagrupar"), app =>
+            {
+                string title = Tr.T("BIMinFormation — Preencher Parâmetros");
+                int ofSelected = GroupService.GroupsOf(Document, selected).Count, ofPending = GroupService.GroupsOf(Document, pending).Count;
+                var dialog = new TaskDialog(title)
+                {
+                    MainInstruction = Tr.T("Desagrupar os grupos de modelo"),
+                    MainContent = Tr.T("O Revit só deixa mudar comprimento, número ou sim/não de um elemento de grupo em Editar grupo, que o ")
+                                  + Tr.T("plugin não consegue abrir. Desagrupados, os elementos continuam os mesmos (mesmo ID e mesmo GlobalId ")
+                                  + Tr.T("no IFC) e são preenchidos como os outros. O modelo perde a propagação: uma mudança futura no grupo ")
+                                  + Tr.T("não chega mais a eles, e o IFC deixa de ter os IfcGroup. Desfaz com Ctrl+Z enquanto o arquivo estiver ")
+                                  + Tr.T("aberto; salve uma cópia antes, se quiser guardar os grupos."),
+                    CommonButtons = TaskDialogCommonButtons.Cancel,
+                };
+                if (ofSelected > 0)
+                {
+                    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, Tr.T("Os grupos dos elementos selecionados"),
+                        ofSelected + Tr.T(" grupo(s)"));
+                }
+
+                if (ofPending > 0)
+                {
+                    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, Tr.T("Todos os grupos com pendência no Preencher"),
+                        ofPending + Tr.T(" grupo(s), ") + pending.Count + Tr.T(" elemento(s) com valores travados"));
+                }
+
+                if (ofSelected == 0 && ofPending == 0)
+                {
+                    TaskDialog.Show(title, Tr.T("Nenhum elemento selecionado está em grupo, e não há valores travados por grupo."));
+                    return;
+                }
+                var answer = dialog.Show();
+                var targets = answer == TaskDialogResult.CommandLink1 ? selected : answer == TaskDialogResult.CommandLink2 ? pending : null;
+                if (targets == null) return;
+                Writing = true;
+                try
+                {
+                    var (groups, error) = GroupService.Ungroup(Document, targets);
+                    TaskDialog.Show(title, error ?? groups + Tr.T(" grupo(s) desagrupado(s). Os elementos já podem ser preenchidos."));
+                    Rebuild(app);
+                }
+                finally
+                {
+                    Writing = false;
+                }
+            });
+        }
+
+        /// <summary>
+        /// An element with a value the Revit locks in its model group still to fix: missing or invalid (only Edit Group or
+        /// ungrouping changes it).
+        /// </summary>
+        private static bool GroupLocked(FillElementRow row) =>
+            row.Cells.Any(c => c.GroupLocked != null && c.Evaluate().Status is CellStatus.Pending or CellStatus.Invalid);
 
         /// <summary>User property in the current row of the property grid (the one that can be linked).</summary>
         private FillCellModel? CurrentLinkable()
@@ -427,7 +494,7 @@ namespace BIMinFormation.Revit.UI
             var keys = rows.Skip(1).Aggregate(new HashSet<string>(rows[0].Cells.Select(c => c.Key)),
                 (set, row) => { set.IntersectWith(row.Cells.Select(c => c.Key)); return set; });
             bool hide = Context.Profile.HideWhenNoValue;
-            return rows[0].Cells.Where(c => keys.Contains(c.Key) && (!hide || c.IsWritable || c.Linked || c.LockedQuantity))
+            return rows[0].Cells.Where(c => keys.Contains(c.Key) && (!hide || c.IsWritable || c.Linked || c.LockedQuantity || c.GroupLocked != null))
                 .Select(c => rows.Select(r => r.Cells.First(x => x.Key == c.Key)).ToList())
                 .ToList();
         }
@@ -623,6 +690,7 @@ namespace BIMinFormation.Revit.UI
             _paste.Text = _clipboard == null ? Tr.T("Colar valores") : Tr.T("Colar valores (") + _clipboard.Count + ")";
             _apply.Text = Tr.T("Aplicar (") + toWrite + ")";
             _apply.Enabled = toWrite > 0 && !Writing;
+            _ungroup.Enabled = !Writing && (selected.Any(r => r.GroupId != ElementId.InvalidElementId) || _rows.Any(GroupLocked));
             _footer.Text = Context.Status.Summary;
         }
 

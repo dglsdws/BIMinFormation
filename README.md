@@ -13,7 +13,9 @@ English and Brazilian Portuguese.
 - **Classification**: sets, for each element, the `.ids` specification that applies to it (IFC entity, predefined type,
   identification).
 - **Fill In Parameters**: shows what each specification requires from the element and writes the values to Revit
-  parameters, including the building, site and project (Project Information).
+  parameters, including the building, site and project (Project Information). The **Project Information** button edits
+  the project, building and authoring fields every IFC carries, showing where each one goes; **Ungroup...** frees
+  elements of model groups whose values Revit only changes in Edit Group.
 - **Pre-validation**: checks the specifications on the model before exporting (pass, fail, to check) and, with
   **Check in the IFC**, exports a temporary IFC and evaluates the specifications on it. Writes pending items as CSV, BCF
   and a report.

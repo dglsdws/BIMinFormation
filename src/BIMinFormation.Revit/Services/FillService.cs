@@ -136,7 +136,7 @@ namespace BIMinFormation.Revit.Services
         {
             var result = NotWritten != null ? new CellResult(CellStatus.NotExportable, NotWritten)
                 : GroupLocked != null && Conflict == null && !Linked && (ModelValue == null || ModelValue.IsEmpty)
-                ? new CellResult(CellStatus.Manual, GroupLocked)
+                ? new CellResult(Requirement.Cardinality == FacetCardinality.Optional ? CellStatus.Optional : CellStatus.Pending, GroupLocked)
                 : GroupLocked != null && Conflict == null && !Linked
                 ? FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, null, DataType, Choices, Positive)
                 : Conflict != null
@@ -159,11 +159,11 @@ namespace BIMinFormation.Revit.Services
             {
                 result = new CellResult(CellStatus.NotExportable, Origin.Detail);
             }
-            else if (result.Status == CellStatus.Pending && LinkProblem != null)
+            else if (result.Status == CellStatus.Pending && LinkProblem != null && GroupLocked == null)
             {
                 result = new CellResult(CellStatus.Pending, LinkProblem);
             }
-            else if (result.Status == CellStatus.Pending && Origin.Origin == ValueOrigin.ExporterQuantity)
+            else if (result.Status == CellStatus.Pending && Origin.Origin == ValueOrigin.ExporterQuantity && GroupLocked == null)
             {
                 result = new CellResult(CellStatus.Pending, ExporterCalculatesByRule
                     ? Tr.T("não saiu no IFC da última conferência: vincule ou informe")
@@ -228,7 +228,7 @@ namespace BIMinFormation.Revit.Services
                 return result.Status == CellStatus.Ok ? Tr.T("vinculado") : Tr.T("vínculo vazio");
             }
 
-            if (GroupLocked != null && result.Status == CellStatus.Manual) return Tr.T("em grupo");
+            if (GroupLocked != null && (result.Status == CellStatus.Manual || result.Status == CellStatus.Pending)) return Tr.T("em grupo");
 
             switch (result.Status)
             {
@@ -295,6 +295,10 @@ namespace BIMinFormation.Revit.Services
     public sealed class FillElementRow
     {
         public ElementId Id { get; set; } = ElementId.InvalidElementId;
+
+        /// <summary>Model group of the element (invalid when it is in none).</summary>
+        public ElementId GroupId { get; set; } = ElementId.InvalidElementId;
+
         public int Order { get; set; }
         public string Name { get; set; } = "";
         public string Category { get; set; } = "";
@@ -346,6 +350,7 @@ namespace BIMinFormation.Revit.Services
                 var row = new FillElementRow
                 {
                     Id = element.Id,
+                    GroupId = element.GroupId,
                     Order = order++,
                     Name = element.Name,
                     Category = element.Category?.Name ?? "",
@@ -571,6 +576,8 @@ namespace BIMinFormation.Revit.Services
         private static string? GroupLock(Element element, FillCellModel cell, PluginContext context)
         {
             if (cell.Parameter == null || cell.OnType || element.GroupId == ElementId.InvalidElementId) return null;
+            // a quantity the exporter calculates: nothing to write, so no lock (it was counted as pending in groups)
+            if (cell.Origin.Origin == ValueOrigin.ExporterQuantity && cell.ExporterCalculates) return null;
             var parameter = ModelReader.Lookup(element, cell.Parameter);
             ForgeTypeId? spec;
             if (parameter != null)
@@ -587,8 +594,16 @@ namespace BIMinFormation.Revit.Services
 
             if (spec == null || RevitSpecs.VariesInGroups(spec)) return null;
             string group = element.Document.GetElement(element.GroupId)?.Name ?? "";
+            if (cell.Origin.Origin == ValueOrigin.ExporterQuantity)
+            {
+                // a measure of each element: the type would give every element the same one
+                return Tr.T("elemento do grupo ") + group + Tr.T(": o exportador não calculou esta quantidade para ele, e o Revit não deixa ")
+                       + Tr.T("informá-la em cada cópia do grupo. Use \"Desagrupar...\" (embaixo) ou informe em Editar grupo");
+            }
+
             return Tr.T("elemento do grupo ") + group + Tr.T(": o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não ")
-                   + Tr.T("ter valor próprio em cada cópia do grupo. Preencha em Editar grupo (vale para todas as cópias) ou desagrupe o elemento");
+                   + Tr.T("ter valor próprio em cada cópia do grupo. Use \"Desagrupar...\" (embaixo) ou preencha em Editar grupo ")
+                   + Tr.T("(vale para todas as cópias)");
         }
 
         /// <summary>Spec of the parameter that receives the value: the one in the model, or the one the plugin would create.</summary>

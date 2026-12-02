@@ -81,14 +81,19 @@ namespace BIMinFormation.Core.Mapping
                     // 2023 to 2026: one group per set of entities with the same properties, and one for entities tied by subtype
                     // (the exporter applies a group to the subtypes too); 2027: one group per property set
                     bool perSet = mapping.Format == MappingFormat.PerPropertySet;
-                    string? component = perSet ? null : mapping.ComponentOf(bySet.Key.PropertySet, bySet.Key.Scope, entity);
+                    // 2027 keeps one set per name in the document: a second group of the same set for the type replaced the
+                    // instance one (Snowdon Towers, 01/12/2026: the walls lost the BIMPR set and the EOI). There the type
+                    // properties go in the instance group, with the type parameter (the exporter looks for a parameter on the
+                    // element, then on its type)
+                    var scope = perSet ? ParameterScope.Instance : bySet.Key.Scope;
+                    string? component = perSet ? null : mapping.ComponentOf(bySet.Key.PropertySet, scope, entity);
                     bool merge = perSet || component != null;
                     string signature = perSet ? "" : component != null ? "subtipos:" + component : string.Join("\n", properties.Select(p => p.Signature));
-                    var group = groups.FirstOrDefault(g => g.Set == bySet.Key.PropertySet && g.Scope == bySet.Key.Scope && g.Signature == signature);
-                    string name = bySet.Key.Scope == ParameterScope.Type ? TypeEntity(entity, catalog) : entity;
+                    var group = groups.FirstOrDefault(g => g.Set == bySet.Key.PropertySet && g.Scope == scope && g.Signature == signature);
+                    string name = scope == ParameterScope.Type ? TypeEntity(entity, catalog) : entity;
                     if (group.Entities == null)
                     {
-                        groups.Add((bySet.Key.PropertySet, bySet.Key.Scope, signature, new List<string> { name }, properties));
+                        groups.Add((bySet.Key.PropertySet, scope, signature, new List<string> { name }, properties));
                     }
                     else
                     {
