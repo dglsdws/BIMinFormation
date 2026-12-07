@@ -236,8 +236,20 @@ namespace BIMinFormation.Core.Prevalidation
                                                    && (reason == FailureReason.AttributeMissing || reason == FailureReason.AttributeEmpty)
                                                    && !(attribute.Name is SimpleValue name && KnownAttributes.Contains(name.Text)):
                     return new RequirementCheck(facet, CheckStatus.Unknown, label, Tr.T("o exportador pode preencher (") + text + ")");
-                case PropertyFacet _ when origin.Origin == ValueOrigin.StandardParameter
+                case PropertyFacet property when origin.Origin == ValueOrigin.StandardParameter
                                           && (reason == FailureReason.PropertySetMissing || reason == FailureReason.PropertyMissing):
+                    // measured: the exporter writes it from the model (see ValueOrigins.CalculatedStandard); like a quantity it
+                    // calculates, unless the .ids asks a value, which only the IFC shows
+                    string? calculated = property.PropertySet is SimpleValue setName && property.BaseName is SimpleValue propertyName
+                        ? ValueOrigins.CalculatedStandard(setName.Text, propertyName.Text)
+                        : null;
+                    if (calculated != null)
+                    {
+                        return property.Value == null
+                            ? new RequirementCheck(facet, CheckStatus.Unknown, label, calculated, byExporter: true)
+                            : new RequirementCheck(facet, CheckStatus.Unknown, label, calculated + Tr.T("; confira o valor no IFC"));
+                    }
+
                     return new RequirementCheck(facet, CheckStatus.Unknown, label, Tr.T("vazio no modelo; o exportador pode calcular"));
             }
 

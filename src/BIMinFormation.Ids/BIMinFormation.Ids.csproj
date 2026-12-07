@@ -15,6 +15,7 @@
     <EmbeddedResource Include="Schema\ifc-*.txt" LogicalName="BIMinFormation.Ids.Schema.%(Filename)%(Extension)" />
     <!-- traduções da interface para o inglês (M21) -->
     <EmbeddedResource Include="Text\en.txt" LogicalName="BIMinFormation.Ids.Text.en.txt" />
+    <EmbeddedResource Include="Text\bsdd-pt-BR.txt" LogicalName="BIMinFormation.Ids.Text.bsdd-pt-BR.txt" />
   </ItemGroup>
 
 </Project>

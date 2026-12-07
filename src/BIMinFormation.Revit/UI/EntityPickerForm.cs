@@ -143,9 +143,11 @@ namespace BIMinFormation.Revit.UI
             _list.Items.Clear();
             foreach (var option in _all)
             {
-                string haystack = Normalize(option.Entity + " " + option.Predefined + " " + option.Specifications);
+                // the official Portuguese name of the entity (bSDD): "parede" finds IfcWall
+                string entity = BsddNames.WithName(option.Entity, BsddNames.Class(option.Entity));
+                string haystack = Normalize(entity + " " + option.Predefined + " " + option.Specifications);
                 if (terms.Any(t => !haystack.Contains(t))) continue;
-                _list.Items.Add(new ListViewItem(new[] { option.Entity, option.Predefined ?? "", option.Specifications })
+                _list.Items.Add(new ListViewItem(new[] { entity, option.Predefined ?? "", option.Specifications })
                 {
                     Tag = option,
                     ToolTipText = option.Specifications.Length > 0 ? option.Specifications.Replace("; ", "\n") : Tr.T("nenhuma ficha vale só por esta entidade"),

@@ -126,10 +126,117 @@ namespace BIMinFormation.Revit.Adapter
             }
             else
             {
+                // ReInsert can erase the values already written: in the Snowdon Towers sample (workshared, 32 categories) the
+                // codes of every category but walls vanished, with either definition; kept here and written back
+                var kept = Values(existing, definition.GUID, request.IsType);
                 map.ReInsert(definition, binding, GroupTypeId.Ifc);
+                AllowVaryBetweenGroups(definition, request);
+                Restore(kept, definition.GUID, request.Name);
+                return;
             }
 
             AllowVaryBetweenGroups(definition, request);
+        }
+
+        /// <summary>The values of the parameter in the elements (or types) of the categories bound so far.</summary>
+        private List<KeptValue> Values(ElementBinding binding, Guid guid, bool isType)
+        {
+            var categories = binding.Categories.Cast<Category>().Select(c => c.Id).ToList();
+            var kept = new List<KeptValue>();
+            if (categories.Count == 0) return kept;
+            var collector = new FilteredElementCollector(_document).WherePasses(new ElementMulticategoryFilter(categories));
+            collector = isType ? collector.WhereElementIsElementType() : collector.WhereElementIsNotElementType();
+            foreach (var element in collector)
+            {
+                var parameter = element.get_Parameter(guid);
+                if (parameter == null || !parameter.HasValue) continue;
+                switch (parameter.StorageType)
+                {
+                    case StorageType.String:
+                        if (!string.IsNullOrEmpty(parameter.AsString())) kept.Add(new KeptValue(element.Id, parameter.AsString()));
+                        break;
+                    case StorageType.Integer:
+                        kept.Add(new KeptValue(element.Id, parameter.AsInteger()));
+                        break;
+                    case StorageType.Double:
+                        kept.Add(new KeptValue(element.Id, parameter.AsDouble()));
+                        break;
+                    case StorageType.ElementId:
+                        kept.Add(new KeptValue(element.Id, parameter.AsElementId()));
+                        break;
+                }
+            }
+
+            return kept;
+        }
+
+        /// <summary>Writes back the values the ReInsert erased (a grouped element whose parameter cannot vary is skipped and logged).</summary>
+        private void Restore(List<KeptValue> kept, Guid guid, string name)
+        {
+            int restored = 0, skipped = 0, failed = 0;
+            foreach (var value in kept)
+            {
+                var element = _document.GetElement(value.Id);
+                var parameter = element?.get_Parameter(guid);
+                if (parameter == null || parameter.IsReadOnly || value.Same(parameter)) continue;
+                if (element!.GroupId != ElementId.InvalidElementId && parameter.Definition is InternalDefinition { VariesAcrossGroups: false })
+                {
+                    skipped++;
+                    continue;
+                }
+
+                try
+                {
+                    value.Set(parameter);
+                    restored++;
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+                {
+                    // one element that refuses (e.g. borrowed by another user in a workshared model) does not stop the others
+                    failed++;
+                    Log.Info("Binding of " + name + ": value of element " + value.Id.IdValue() + " not written back: " + ex.Message);
+                }
+            }
+
+            if (restored > 0 || skipped > 0 || failed > 0)
+            {
+                Log.Info("Binding of " + name + " extended: " + restored + " values the Revit erased written back"
+                         + (skipped > 0 ? ", " + skipped + " in groups not restored" : "") + (failed > 0 ? ", " + failed + " refused" : ""));
+            }
+        }
+
+        /// <summary>A parameter value kept apart from the parameter object (which does not survive the ReInsert).</summary>
+        private sealed class KeptValue
+        {
+            private readonly object _value;
+
+            public KeptValue(ElementId id, object value)
+            {
+                Id = id;
+                _value = value;
+            }
+
+            public ElementId Id { get; }
+
+            public bool Same(Parameter parameter) => _value switch
+            {
+                string text => parameter.StorageType == StorageType.String && parameter.AsString() == text,
+                int integer => parameter.StorageType == StorageType.Integer && parameter.HasValue && parameter.AsInteger() == integer,
+                double number => parameter.StorageType == StorageType.Double && parameter.HasValue && parameter.AsDouble() == number,
+                ElementId id => parameter.StorageType == StorageType.ElementId && parameter.AsElementId() == id,
+                _ => true,
+            };
+
+            public void Set(Parameter parameter)
+            {
+                switch (_value)
+                {
+                    case string text: parameter.Set(text); break;
+                    case int integer: parameter.Set(integer); break;
+                    case double number: parameter.Set(number); break;
+                    case ElementId id: parameter.Set(id); break;
+                }
+            }
         }
 
         /// <summary>

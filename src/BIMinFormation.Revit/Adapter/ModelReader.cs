@@ -58,6 +58,9 @@ namespace BIMinFormation.Revit.Adapter
             [BuiltInCategory.OST_Conduit] = "IfcCableCarrierSegment",
             [BuiltInCategory.OST_LightingFixtures] = "IfcLightFixture",
             [BuiltInCategory.OST_Rooms] = "IfcSpace",
+            // areas of the area plans: measured in 2027 (MeasureSuite.Areas), an IfcSpace each, with the ClassificationCode
+            // of the area (the Snowdon Towers sample: 100 of its 154 IfcSpace)
+            [BuiltInCategory.OST_Areas] = "IfcSpace",
             // stair parts, measured in Revit 2023 to 2027: they go out inside the IfcStair (runs, landings, supports)
             [(BuiltInCategory)(-2000919)] = "IfcStairFlight", // runs
             [(BuiltInCategory)(-2000920)] = "IfcSlab", // landings (LANDING)
@@ -318,20 +321,26 @@ namespace BIMinFormation.Revit.Adapter
                             && !(e is Level) && !(e is Grid) && !(e is ReferencePlane) && !(e is SketchBase)
                             && !(e is InternalOrigin) && !(e is BasePoint)
                             && !NotExported(e)
-                            && !(e is Autodesk.Revit.DB.Architecture.StairsRun && !HasExportAs(e))
-                            && e.get_BoundingBox(null) != null) // no geometry: resources, settings, legends
+                            && (e is Area area ? area.Area > 0 // no bounding box; an area not enclosed does not go out
+                                : e.get_BoundingBox(null) != null)) // no geometry: resources, settings, legends
                 .ToList();
 
         /// <summary>
-        /// A stair run is not an element of the plugin: the exporter writes it as an IfcStairFlight of its stair and takes none
-        /// of the run's parameters (measured in 2027, MeasureSuite: the plugin set, the EOI and IfcExportAs stay out of it), and
-        /// IfcExportAs on the run makes it go out a second time as an element of its own (the Snowdon Towers runs classified as
-        /// proxies: 43 runs exported twice). A run that already has IfcExportAs stays, so the Classification can remove it
-        /// (<see cref="RunsWithExportAs"/>).
+        /// A stair run goes out as an IfcStairFlight of its stair with only its classification code: the exporter takes none
+        /// of the other parameters of the run (measured in 2027, MeasureSuite: the plugin set, the EOI and IfcExportAs stay
+        /// out of it) but takes its ClassificationCode (measured in 2027 on 06/12/2026: the NL .ids asks a code on every
+        /// element, and the 43 runs of the Snowdon Towers sample came out without one). IfcExportAs on the run makes it go out
+        /// a second time as an element of its own (the Snowdon Towers runs classified as proxies: 43 runs exported twice).
+        /// A run is read with its codes only (<see cref="IsPlainRun"/>): the Classification takes its code and refuses an
+        /// entity or a specification; Fill In Parameters leaves it out. One that already has IfcExportAs is read as any
+        /// element, so the Classification can remove it (<see cref="RunsWithExportAs"/>).
         /// </summary>
         internal static bool HasExportAs(Element element) =>
             !string.IsNullOrEmpty(element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS)?.AsString())
             || !string.IsNullOrEmpty(element.Document.GetElement(element.GetTypeId())?.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS)?.AsString());
+
+        /// <summary>A stair run without IfcExportAs: in the IFC only its classification code (see <see cref="HasExportAs"/>).</summary>
+        public static bool IsPlainRun(Element element) => element is Autodesk.Revit.DB.Architecture.StairsRun && !HasExportAs(element);
 
         /// <summary>Stair runs with IfcExportAs: the exporter writes each one twice (in the stair and on its own).</summary>
         public static int RunsWithExportAs(Document document) =>
@@ -535,6 +544,7 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             var attributes = new Dictionary<string, StateValue>(StringComparer.Ordinal);
+            bool plainRun = entityOverride == null && IsPlainRun(element); // only the GlobalId and the codes go out
             // the same as the exported IFC; the site (also from a topography surface) has the project-level GUID
             string? exportedId = entityOverride != null ? globalId
                 : entity == "IfcSite" ? ProjectLevelGuid(element.Document, "IfcSite") : IfcGuid.For(element);
@@ -543,6 +553,7 @@ namespace BIMinFormation.Revit.Adapter
             foreach (var pair in new[] { ("Name", "IfcName"), ("Description", "IfcDescription"), ("ObjectType", "IfcObjectType"),
                          ("Tag", "IfcTag"), ("LongName", "IfcLongName") })
             {
+                if (plainRun) break;
                 string? value = Text(own, pair.Item2) ?? Text(typeIndex, pair.Item2 + "[Type]");
                 if (value != null)
                 {
@@ -562,7 +573,8 @@ namespace BIMinFormation.Revit.Adapter
                 predefinedType: predefined,
                 isUserDefined: userDefined,
                 attributes: attributes,
-                propertySets: PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
+                propertySets: plainRun ? new List<PropertySetState>()
+                    : PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
                 classifications: Classifications(own, typeIndex));
         }
 

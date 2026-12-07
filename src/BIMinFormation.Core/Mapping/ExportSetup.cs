@@ -50,6 +50,14 @@ namespace BIMinFormation.Core.Mapping
         public IReadOnlyDictionary<string, ISet<string>?>? RequestedSets { get; private set; }
 
         /// <summary>
+        /// Whether the quantity sets can be left out by name. Not in IFC2X3 when a specification asks for "BaseQuantities":
+        /// the IDS names the IfcElementQuantity of the IFC2X3, the Revit 2027 parameter template lists the quantity sets by
+        /// their Qto_ names, and leaving out the Qto_ sets not asked for left the IFC without any quantity (user feedback of
+        /// 06/12/2026, NL .ids, (4.1) Ruimtes failing in an IFC exported by the Export button).
+        /// </summary>
+        public bool RestrictQuantities { get; private set; } = true;
+
+        /// <summary>
         /// A standard property the plugin fills by itself (the project address in Pset_Address, IFC 4.3 in 2027) also goes
         /// out when only the requested sets are exported.
         /// </summary>
@@ -79,7 +87,10 @@ namespace BIMinFormation.Core.Mapping
                 PropertySetsFile = propertySetsFile,
                 OnlyRequested = onlyRequested,
                 RequestedSets = requested,
-                CommonPropertySets = !onlyRequested || requested == null || requested.Keys.Any(k => !k.StartsWith("Qto_", System.StringComparison.Ordinal)),
+                RestrictQuantities = schema != IfcSchemaVersion.Ifc2X3 || !specs
+                    .SelectMany(s => s.Applicability.Facets.Concat(s.Requirements.Facets)).OfType<PropertyFacet>()
+                    .Any(f => f.PropertySet is SimpleValue { Text: "BaseQuantities" }),
+                CommonPropertySets = !onlyRequested || requested == null || requested.Keys.Any(k => !k.StartsWith("Qto_", System.StringComparison.Ordinal) && k != "BaseQuantities"),
             };
 
             string? version = schema switch

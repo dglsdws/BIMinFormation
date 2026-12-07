@@ -31,6 +31,7 @@ namespace BIMinFormation.Revit.UI
         private readonly DataGridView _cells = UiKit.Grid();
         private readonly Label _summary = new Label { Dock = DockStyle.Top, Height = UiKit.Px(22), ForeColor = UiKit.Muted };
         private readonly Label _footer = new Label();
+        private readonly ToolTip _footerTip = new ToolTip { AutoPopDelay = 20000 };
         private readonly TextBox _search = new TextBox { Width = UiKit.Px(260) };
         private readonly CheckBox _onlyPending = new CheckBox { Text = Tr.T("Só com pendências"), AutoSize = true, Padding = UiKit.Px(12, 3, 0, 0) };
         private SplitContainer? _split;
@@ -62,6 +63,26 @@ namespace BIMinFormation.Revit.UI
         internal int CellRowCount => _cells.Rows.Count;
 
         internal string SummaryText => _summary.Text;
+
+        internal string FooterText => _footer.Text;
+
+        internal List<long> SelectedElementIds => SelectedRows().Select(r => r.Id.IdValue()).ToList();
+
+        internal List<string> CellLabels => _cells.Rows.Cast<DataGridViewRow>().Select(r => ((List<FillCellModel>)r.Tag!)[0].Label).ToList();
+
+        internal List<string> CellTexts => _cells.Rows.Cast<DataGridViewRow>().Select(r => r.Cells[0].Value?.ToString() ?? "").ToList();
+
+        internal void Search(string text) => _search.Text = text;
+
+        internal IReadOnlyList<FillElementRow> Rows => _rows;
+
+        /// <summary>Types a value in the property row with this label, as the grid does (tests).</summary>
+        internal void TypeValue(string label, string text)
+        {
+            int index = CellLabels.IndexOf(label);
+            if (index < 0) throw new InvalidOperationException("no property row " + label);
+            SetValue(index, text);
+        }
 
         internal void SelectFirstElementWithSpec()
         {
@@ -159,6 +180,8 @@ namespace BIMinFormation.Revit.UI
             _elements.SelectionChanged += (s, e) =>
             {
                 if (_filling) return;
+                _selectionNote = null; // chosen in the list now
+                _replanNote = null;
                 FillCells(keepPosition: false);
                 UpdateSummary();
                 SendSelection();
@@ -401,6 +424,17 @@ namespace BIMinFormation.Revit.UI
                 }
             }
 
+            // values typed under a condition not written yet (Sistema_Construtivo = Drywall): the model does not know the
+            // condition, so the row is planned again with it and the values of its requirements come back
+            var stashes = _rows.GroupBy(r => r.Id.IdValue() + "|" + r.Name).ToDictionary(g => g.Key, g => g.SelectMany(r => r.Stash
+                .Concat(r.Cells.Where(c => c.Typed != null && !c.FromIds).Select(c => new KeyValuePair<string, string>(c.Key, c.Typed!)))).ToList());
+            foreach (var row in rows)
+            {
+                if (!stashes.TryGetValue(row.Id.IdValue() + "|" + row.Name, out var stash)) continue;
+                foreach (var pair in stash) row.Stash[pair.Key] = pair.Value;
+                if (row.Snapshot != null && row.Cells.Any(c => c.Typed != null && row.Snapshot.IsCondition(c))) FillService.Replan(Document, Context, row);
+            }
+
             _rows = rows;
             _filling = true;
             string? spec = _spec.SelectedItem as string;
@@ -425,7 +459,7 @@ namespace BIMinFormation.Revit.UI
                 if (terms.Length > 0)
                 {
                     string haystack = PortugueseComparer.RemoveAccents(row.ElementText + " " + string.Join(" ", row.Specifications.Select(s => s.Name))
-                        + " " + string.Join(" ", row.Cells.Select(c => c.Label))).ToLowerInvariant();
+                        + " " + string.Join(" ", row.Cells.Select(c => c.DisplayLabel))).ToLowerInvariant();
                     if (terms.Any(t => !haystack.Contains(t))) continue;
                 }
 
@@ -435,6 +469,7 @@ namespace BIMinFormation.Revit.UI
 
         private void FillElements(ISet<long>? selected = null)
         {
+            _selectionNote = null;
             selected ??= new HashSet<long>(SelectedRows().Select(r => r.Id.IdValue()));
             var visible = VisibleRows();
             if (_sortColumn >= 0)
@@ -490,14 +525,47 @@ namespace BIMinFormation.Revit.UI
         private List<List<FillCellModel>> SharedCells()
         {
             var rows = SelectedRows().Where(r => r.Cells.Count > 0).ToList();
-            if (rows.Count == 0) return new List<List<FillCellModel>>();
+            if (rows.Count == 0)
+            {
+                // nothing selected (or no specification): the note of the previous selection goes too
+                _hiddenNote = null;
+                _footerTip.SetToolTip(_footer, null);
+                return new List<List<FillCellModel>>();
+            }
+
             var keys = rows.Skip(1).Aggregate(new HashSet<string>(rows[0].Cells.Select(c => c.Key)),
                 (set, row) => { set.IntersectWith(row.Cells.Select(c => c.Key)); return set; });
             bool hide = Context.Profile.HideWhenNoValue;
-            return rows[0].Cells.Where(c => keys.Contains(c.Key) && (!hide || c.IsWritable || c.Linked || c.LockedQuantity || c.GroupLocked != null))
+            // the classification code always shows (read-only, chosen in the Classification): the user looks for it here
+            bool Shown(FillCellModel c) => !hide || c.IsWritable || c.Linked || c.LockedQuantity || c.GroupLocked != null
+                                           || c.Requirement.Kind == FacetKind.Classification;
+            var hidden = rows[0].Cells.Where(c => keys.Contains(c.Key) && !Shown(c)).ToList();
+            // short in the footer (fixed height); the full list in its tooltip
+            var described = hidden.Select(c => c.Label + " (" + Hidden(c) + ")").ToList();
+            _hiddenNote = hidden.Count == 0 ? null
+                : hidden.Count + Tr.T(" exigência(s) escondida(s), sem valor a preencher aqui: ")
+                  + string.Join("; ", described.Take(3)) + (described.Count > 3 ? "…" : "") + ".";
+            _footerTip.SetToolTip(_footer, hidden.Count == 0 ? null
+                : string.Join("\n", described)
+                  + Tr.T("\n\nPara ver no Preencher, desmarque nas Configurações \"Esconder no Preencher as exigências sem valor a preencher\"."));
+            return rows[0].Cells.Where(c => keys.Contains(c.Key) && Shown(c))
                 .Select(c => rows.Select(r => r.Cells.First(x => x.Key == c.Key)).ToList())
                 .ToList();
         }
+
+        /// <summary>Requirements of the selection hidden by "hide what has no value to fill in", with the reason.</summary>
+        private string? _hiddenNote;
+
+        /// <summary>Why a requirement has no value to fill in here (short, for the footer).</summary>
+        private static string Hidden(FillCellModel cell) =>
+            cell.Requirement.Kind == FacetKind.Material ? Tr.T("vem do modelo; confira no IFC")
+            // ExporterCalculates is true by default (it only means something for quantities): GlobalId, conflicts and the
+            // not exportable ones said "calculated by the exporter" (Neon's audit of 07/12/2026)
+            // not when the value does not reach the IFC or the specifications conflict: then the status says why
+            : cell.NotWritten == null && cell.Conflict == null
+              && ((cell.Origin.Origin == Exporter.ValueOrigin.ExporterQuantity && cell.ExporterCalculates) || cell.CalculatedBy != null)
+                ? Tr.T("calculado pelo exportador")
+            : cell.StatusText();
 
         private void FillCells(bool keepPosition)
         {
@@ -511,7 +579,7 @@ namespace BIMinFormation.Revit.UI
                 {
                     var first = group[0];
                     string value = Common(group);
-                    int index = _cells.Rows.Add(first.Label, first.Specs, first.TypeText, value, Status(group));
+                    int index = _cells.Rows.Add(first.DisplayLabel, first.Specs, first.TypeText, value, Status(group));
                     var gridRow = _cells.Rows[index];
                     gridRow.Tag = group;
                     DataGridViewCell valueCell = gridRow.Cells[ValueColumn];
@@ -571,7 +639,9 @@ namespace BIMinFormation.Revit.UI
 
         private static string Hint(FillCellModel cell)
         {
-            var lines = new List<string> { cell.TypeText + (cell.DataType != null ? " (" + cell.DataType + ")" : "") };
+            var lines = new List<string>();
+            if (cell.Definition is { } definition) lines.Add(definition + Tr.T(" (bSDD)"));
+            lines.Add(cell.TypeText + (cell.DataType != null ? " (" + cell.DataType + ")" : ""));
             if (cell.Requirement.AllowedValues != null) lines.Add(Tr.T("Valores: ") + string.Join(", ", cell.Requirement.AllowedValues));
             if (cell.IsWritable && Core.Fill.UnitInput.Accepted(cell.DataType) is { } units)
             {
@@ -661,13 +731,42 @@ namespace BIMinFormation.Revit.UI
                 UpdateSummary();
                 if (note != null) _footer.Text = note;
             }));
+            ReplanIfCondition(group);
+        }
+
+        /// <summary>
+        /// A value typed in a property some specification applies by (Sistema_Construtivo) plans its elements again, so the
+        /// requirements of the specification it chooses show before Apply (user feedback of 07/12/2026).
+        /// </summary>
+        private void ReplanIfCondition(IEnumerable<FillCellModel> edited)
+        {
+            var cells = new HashSet<FillCellModel>(edited);
+            var rows = _rows.Where(r => r.Snapshot != null && r.Cells.Any(c => cells.Contains(c) && r.Snapshot.IsCondition(c))).ToList();
+            if (rows.Count == 0) return;
+            Queue.Enqueue(Tr.T("atualizar as fichas do elemento"), app => Replan(rows));
+        }
+
+        internal void Replan(IReadOnlyList<FillElementRow> rows)
+        {
+            var changed = rows.Where(r => FillService.Replan(Document, Context, r)).ToList();
+            if (changed.Count == 0) return;
+            Log.Info("Fill In Parameters: " + changed.Count + " element(s) planned again with the typed conditions");
+            _replanNote = Tr.T("Fichas atualizadas pelo valor digitado (ainda não gravado): ")
+                          + string.Join(", ", changed.SelectMany(r => r.Specifications).Select(s => s.Name).Distinct().Take(3))
+                          + Tr.T(". Os valores são gravados ao Aplicar.");
+            FillCells(keepPosition: true);
+            RefreshElementCounts();
+            UpdateSummary();
         }
 
         private void RefreshElementCounts()
         {
             foreach (DataGridViewRow gridRow in _elements.Rows)
             {
-                var pending = ((FillElementRow)gridRow.Tag!).Pending();
+                var row = (FillElementRow)gridRow.Tag!;
+                gridRow.Cells[1].Value = row.SpecText;
+                gridRow.Cells[1].ToolTipText = string.Join("\n", row.Specifications.Select(s => s.Name).Concat(row.Notes.Distinct()));
+                var pending = row.Pending();
                 gridRow.Cells[2].Value = pending.Count == 0 ? "" : pending.Count.ToString();
                 gridRow.Cells[2].ToolTipText = string.Join("\n", pending.Select(c => c.Label));
             }
@@ -691,7 +790,8 @@ namespace BIMinFormation.Revit.UI
             _apply.Text = Tr.T("Aplicar (") + toWrite + ")";
             _apply.Enabled = toWrite > 0 && !Writing;
             _ungroup.Enabled = !Writing && (selected.Any(r => r.GroupId != ElementId.InvalidElementId) || _rows.Any(GroupLocked));
-            _footer.Text = Context.Status.Summary;
+            // what the screen does not show (selection out of the filters, hidden requirements) before the status
+            _footer.Text = string.Join("  ", new[] { _replanNote, _selectionNote, _hiddenNote, Context.Status.Summary }.Where(t => !string.IsNullOrEmpty(t)));
         }
 
         /// <summary>Copies the filled values of the selected element (a single one).</summary>
@@ -711,6 +811,7 @@ namespace BIMinFormation.Revit.UI
             if (_clipboard == null) return (0, 0);
             var targets = SelectedRows().Where(r => r.Cells.Count > 0).ToList();
             var (pasted, rejected) = FillService.PasteValues(targets, _clipboard);
+            ReplanIfCondition(targets.SelectMany(r => r.Cells).Where(c => _clipboard.ContainsKey(c.Key)));
             FillCells(keepPosition: true);
             RefreshElementCounts();
             UpdateSummary();
@@ -722,6 +823,12 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>Selects elements in the list (tests).</summary>
         internal void SelectElements(ISet<long> ids) => SelectInGrid(ids);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _footerTip.Dispose(); // not a control of the form: not disposed with it
+            base.Dispose(disposing);
+        }
 
         private void Apply()
         {
@@ -748,6 +855,9 @@ namespace BIMinFormation.Revit.UI
                         cell.Typed = null; // the grid is read again from the model
                     }
 
+                    foreach (var row in _rows) row.Stash.Clear();
+                    _replanNote = null;
+
                     Rebuild(app);
                     TaskDialog.Show(Tr.T("BIMinFormation — Preencher Parâmetros"), summary.ToString());
                 }
@@ -763,12 +873,33 @@ namespace BIMinFormation.Revit.UI
 
         protected override void SelectInGrid(ISet<long> ids)
         {
+            // a click on a grouped element selects the group in Revit: its elements are the rows (nested groups too)
+            var wanted = new HashSet<long>();
+            void Add(long id)
+            {
+                if (Document.GetElement(id.ToElementId()) is Group group)
+                {
+                    foreach (var member in group.GetMemberIds()) Add(member.IdValue());
+                }
+                else wanted.Add(id);
+            }
+
+            foreach (long id in ids) Add(id);
             _filling = true;
             try
             {
+                DataGridViewRow? first = null;
                 foreach (DataGridViewRow row in _elements.Rows)
                 {
-                    row.Selected = ids.Contains(((FillElementRow)row.Tag!).Id.IdValue());
+                    bool select = wanted.Contains(((FillElementRow)row.Tag!).Id.IdValue());
+                    row.Selected = select;
+                    if (select && first == null) first = row;
+                }
+
+                if (first != null && _elements.Visible && !first.Displayed)
+                {
+                    try { _elements.FirstDisplayedScrollingRowIndex = first.Index; }
+                    catch (InvalidOperationException) { } // a grid too short to show any row: nothing to scroll
                 }
             }
             finally
@@ -776,8 +907,19 @@ namespace BIMinFormation.Revit.UI
                 _filling = false;
             }
 
+            // selected in Revit but out of the list: hidden by the filters (search, specification, only pending)
+            var shown = new HashSet<long>(_elements.Rows.Cast<DataGridViewRow>().Select(r => ((FillElementRow)r.Tag!).Id.IdValue()));
+            int hidden = _rows.Count(r => wanted.Contains(r.Id.IdValue()) && !shown.Contains(r.Id.IdValue()));
+            _selectionNote = hidden == 0 ? null
+                : hidden + Tr.T(" elemento(s) selecionado(s) no Revit fora da lista pelos filtros (busca, ficha ou \"Só com pendências\").");
             FillCells(keepPosition: false);
             UpdateSummary();
         }
+
+        /// <summary>What the last selection made in Revit could not show (elements hidden by the filters).</summary>
+        private string? _selectionNote;
+
+        /// <summary>The specifications a typed condition changed, until another selection (the summary would hide it at once).</summary>
+        private string? _replanNote;
     }
 }

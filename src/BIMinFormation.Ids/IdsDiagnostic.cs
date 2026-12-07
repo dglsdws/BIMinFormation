@@ -57,6 +57,8 @@ namespace BIMinFormation.Ids
         public const string PropertyNotInStandardSet = "IDSW09";
         public const string UnknownStandardSet = "IDSW10";
         public const string StandardValueNotValid = "IDSW12";
+        /// <summary>xs:totalDigits / xs:fractionDigits: outside the IDS 1.0 restrictions and not checked (as in IfcTester).</summary>
+        public const string RestrictionNotChecked = "IDSW13";
     }
 
     public sealed class IdsDiagnostic

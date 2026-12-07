@@ -64,19 +64,21 @@ namespace BIMinFormation.Core.Mapping
             }
 
             // "only what the specifications ask for" (project option): the standard sets and properties to keep
-            var requested = profile.ExportOnlyRequested
-                ? ExportSetup.Build(specifications, schema, exporter, null, onlyRequested: true).RequestedSets
+            var onlyRequested = profile.ExportOnlyRequested
+                ? ExportSetup.Build(specifications, schema, exporter, null, onlyRequested: true)
                 : null;
+            var requested = onlyRequested?.RequestedSets;
+            bool IsQuantitySet(string set) => set.StartsWith("Qto_", System.StringComparison.Ordinal) || set == "BaseQuantities";
             string Asked(bool quantities) => requested == null
                 ? ""
-                : string.Join("; ", requested.Where(p => p.Key.StartsWith("Qto_", System.StringComparison.Ordinal) == quantities)
+                : string.Join("; ", requested.Where(p => IsQuantitySet(p.Key) == quantities)
                     .OrderBy(p => p.Key, System.StringComparer.Ordinal)
                     .Select(p => p.Key + (p.Value == null ? "" : " (" + string.Join(", ", p.Value.OrderBy(n => n, System.StringComparer.Ordinal)) + ")")));
 
             if (origins.Contains(ValueOrigin.ExporterQuantity))
             {
                 items.Add(Tr.T("Marque \"Exportar quantidades base\" (as fichas pedem conjuntos Qto_).")
-                          + (requested != null && format == MappingFormat.PerPropertySet
+                          + (requested != null && format == MappingFormat.PerPropertySet && onlyRequested!.RestrictQuantities
                               ? Tr.T(" No modelo de parâmetros, deixe marcados só: ") + Asked(quantities: true) + "."
                               : ""));
             }

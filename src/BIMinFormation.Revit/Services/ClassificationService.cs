@@ -18,8 +18,11 @@ namespace BIMinFormation.Revit.Services
         public string Category { get; set; } = "";
         public string TypeName { get; set; } = "";
 
-        /// <summary>A stair run (listed only when it has an entity, to remove it: see ModelReader.HasExportAs).</summary>
+        /// <summary>A stair run: only its classification code goes out (see ModelReader.HasExportAs).</summary>
         public bool IsStairRun { get; set; }
+
+        /// <summary>A stair run with an entity (an earlier version wrote it): it goes out twice, the Classification removes it.</summary>
+        public bool RunWithEntity { get; set; }
         public string Level { get; set; } = "";
         public string? CurrentEntity { get; set; }
         public string? CurrentPredefined { get; set; }
@@ -185,6 +188,7 @@ namespace BIMinFormation.Revit.Services
                     Category = element.Category?.Name ?? "",
                     TypeName = type?.Name ?? "",
                     IsStairRun = element is Autodesk.Revit.DB.Architecture.StairsRun,
+                    RunWithEntity = element is Autodesk.Revit.DB.Architecture.StairsRun && ModelReader.HasExportAs(element),
                     Level = (document.GetElement(element.LevelId) as Level)?.Name ?? "",
                     CurrentEntity = entity,
                     CurrentPredefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
@@ -228,11 +232,14 @@ namespace BIMinFormation.Revit.Services
             var summary = new ApplySummary();
             var effective = rows.Select(r => (Row: r, Action: r.Effective(context.Schema))).Where(x => x.Action != null)
                 .ToDictionary(x => x.Row, x => x.Action!);
-            // a stair run takes no classification (see ModelReader.HasExportAs): refused with the reason
-            foreach (var run in effective.Keys.Where(r => document.GetElement(r.Id) is Autodesk.Revit.DB.Architecture.StairsRun).ToList())
+            // a stair run takes only a classification code (see ModelReader.HasExportAs): a specification or an entity is
+            // refused with the reason
+            foreach (var run in effective.Keys.Where(r => document.GetElement(r.Id) is Autodesk.Revit.DB.Architecture.StairsRun
+                                                          && (r.Chosen != null || r.ChosenEntity != null)).ToList())
             {
-                summary.Failures.Add(run.ElementText + ": " + Tr.T("o lance faz parte da escada: o exportador o escreve como IfcStairFlight sem os ")
-                                     + Tr.T("parâmetros dele, e uma entidade gravada nele o exporta duas vezes. Remova a classificação do lance."));
+                summary.Failures.Add(run.ElementText + ": " + Tr.T("o lance faz parte da escada: o exportador o escreve como IfcStairFlight só com o ")
+                                     + Tr.T("código de classificação dele, sem os outros parâmetros, e uma entidade gravada nele o exporta duas vezes. ")
+                                     + Tr.T("No lance, informe só o código."));
                 effective.Remove(run);
             }
 

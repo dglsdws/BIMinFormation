@@ -328,8 +328,7 @@ namespace BIMinFormation.Ids
                     {
                         Warning(DiagnosticCodes.StandardValueNotValid,
                             Tr.T("Valor '") + invalid + Tr.T("' inválido para ") + pset.Text + "." + property.Text + " ("
-                            + properties[0]!.DataType + ")" + Hint(kinds[0]) + Tr.T(": pela norma não casa com nenhum elemento.")
-                            + (kinds[0] == IfcValueKind.Boolean ? Tr.T(" O IfcTester aceita e lê qualquer texto diferente de 'false' como verdadeiro.") : ""),
+                            + properties[0]!.DataType + ")" + Hint(kinds[0]) + Tr.T(": pela norma não casa com nenhum elemento.") + IfcTesterBoolean(invalid, kinds[0]),
                             facet.Line);
                     }
                 }
@@ -384,8 +383,8 @@ namespace BIMinFormation.Ids
                         break;
 
                     case AttributeFacet attribute:
-                        CheckRegexes(attribute.Name);
-                        CheckRegexes(attribute.Value);
+                        CheckRestriction(attribute.Name);
+                        CheckRestriction(attribute.Value);
                         if (attribute.Name is SimpleValue { Text: "" })
                         {
                             Error(DiagnosticCodes.EmptyFacetName,
@@ -400,20 +399,20 @@ namespace BIMinFormation.Ids
                         break;
 
                     case ClassificationFacet classification:
-                        CheckRegexes(classification.Value);
-                        CheckRegexes(classification.System);
+                        CheckRestriction(classification.Value);
+                        CheckRestriction(classification.System);
                         break;
 
                     case MaterialFacet material:
-                        CheckRegexes(material.Value);
+                        CheckRestriction(material.Value);
                         break;
                 }
             }
 
             private void CheckEntity(EntityFacet entity)
             {
-                CheckRegexes(entity.Name);
-                CheckRegexes(entity.PredefinedType);
+                CheckRestriction(entity.Name);
+                CheckRestriction(entity.PredefinedType);
 
                 IEnumerable<string> names = entity.Name switch
                 {
@@ -438,9 +437,9 @@ namespace BIMinFormation.Ids
 
             private void CheckProperty(PropertyFacet property)
             {
-                CheckRegexes(property.PropertySet);
-                CheckRegexes(property.BaseName);
-                CheckRegexes(property.Value);
+                CheckRestriction(property.PropertySet);
+                CheckRestriction(property.BaseName);
+                CheckRestriction(property.Value);
 
                 if (property.PropertySet is SimpleValue { Text: "" } || property.BaseName is SimpleValue { Text: "" })
                 {
@@ -485,7 +484,7 @@ namespace BIMinFormation.Ids
                         if (!IfcDataTypes.IsLexicallyValid(simple.Text, kind))
                         {
                             Error(DiagnosticCodes.ValueNotValidForDataType,
-                                Tr.T("Valor '") + simple.Text + Tr.T("' inválido para ") + dataType + Hint(kind) + ".", line);
+                                Tr.T("Valor '") + simple.Text + Tr.T("' inválido para ") + dataType + Hint(kind) + "." + IfcTesterBoolean(simple.Text, kind), line);
                         }
 
                         break;
@@ -510,7 +509,7 @@ namespace BIMinFormation.Ids
                             if (!IfcDataTypes.IsLexicallyValid(item, kind))
                             {
                                 Error(DiagnosticCodes.ValueNotValidForDataType,
-                                    Tr.T("Valor de enumeração '") + item + Tr.T("' inválido para ") + dataType + Hint(kind) + ".",
+                                    Tr.T("Valor de enumeração '") + item + Tr.T("' inválido para ") + dataType + Hint(kind) + "." + IfcTesterBoolean(item, kind),
                                     line);
                             }
                         }
@@ -579,7 +578,7 @@ namespace BIMinFormation.Ids
                 }
             }
 
-            private void CheckRegexes(IdsValue? value)
+            private void CheckRestriction(IdsValue? value)
             {
                 if (value is RestrictionValue restriction)
                 {
@@ -591,8 +590,33 @@ namespace BIMinFormation.Ids
                                 restriction.Line);
                         }
                     }
+
+                    // not among the four IDS 1.0 restrictions (enumeration, pattern, bounds, length); IfcTester ignores them,
+                    // and so does the plugin, to give the same result
+                    var digits = new[] { ("totalDigits", restriction.TotalDigits), ("fractionDigits", restriction.FractionDigits) }
+                        .Where(f => f.Item2 != null).Select(f => "xs:" + f.Item1).ToList();
+                    if (digits.Count > 0)
+                    {
+                        Warning(DiagnosticCodes.RestrictionNotChecked,
+                            string.Join(Tr.T(" e "), digits) + Tr.T(" não está entre as restrições do IDS 1.0 (lista, padrão, intervalo e tamanho)")
+                            + Tr.T(": nem o plugin nem a IfcTester conferem o valor por ela."), restriction.Line);
+                    }
                 }
             }
+
+            /// <summary>
+            /// IfcTester (0.8.x, <c>facet.cast_to_value</c>) reads any spelling of a boolean other than "true", "false", "1"
+            /// and "0" with Python's <c>bool(text)</c>, which is true for every non-empty text: "False" and "FALSE" become
+            /// true. The plugin follows the IDS 1.0 (such a value matches no element) and says where the two differ (user
+            /// feedback of 06/12/2026: NL .ids (4.5) "IsExternal = False" taken by IfcTester as the external walls).
+            /// </summary>
+            private static string IfcTesterBoolean(string value, IfcValueKind kind) =>
+                // IfcTester (cast_to_value): 'true'/'false'/'1'/'0' as such, any other text through Python's bool(): not empty = true
+                kind != IfcValueKind.Boolean || value == "true" || value == "false" || value == "1" || value == "0" ? ""
+                : value.Length == 0 ? Tr.T(" A IfcTester lê o texto vazio como falso: nela a ficha confere o valor falso, e o resultado difere do plugin.")
+                : Tr.T(" A IfcTester lê '") + value + Tr.T("' como verdadeiro")
+                  + (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase) ? Tr.T(", o contrário do escrito") : "")
+                  + Tr.T(": nela a ficha confere o valor verdadeiro, e o resultado difere do plugin.");
 
             private static string Hint(IfcValueKind kind)
             {

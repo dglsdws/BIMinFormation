@@ -179,6 +179,7 @@ tipo predefinido	predefined type
 (restrição)	(restriction)
 (sem nome)	(no name)
 : medida positiva, o exportador não escreve zero	: positive measure, the exporter does not write zero
+; confira o valor no IFC	; check the value in the IFC
 a ficha proíbe e o elemento tem	the specification prohibits it and the element has it
 atributo 	attribute 
 atributo ausente	attribute missing
@@ -210,8 +211,10 @@ valor fora do pedido	value outside what is required
 vazio no modelo; o exportador pode calcular	empty in the model; the exporter may calculate it
 
 # src/BIMinFormation.Core/Profile/ProfileStatus.cs
+ (troque em Configurações).	 (change it in Settings).
  arquivo(s), 	 file(s), 
  aviso(s)	 warning(s)
+ e 	 and 
  erro(s)	 error(s)
  erro(s) nos .ids: as fichas afetadas podem não ser verificáveis.	 error(s) in the .ids files: the affected specifications may not be verifiable.
  exporta IFC 4.3 só na Vista de Referência, que não grava quantidades 	 exports IFC 4.3 only in the Reference View, which does not write quantities 
@@ -221,8 +224,11 @@ vazio no modelo; o exportador pode calcular	empty in the model; the exporter may
 ) não exporta 	) does not export 
 ) só tem o IFC 4.3 	) only has the 
 . O plugin ajuda a preencher e a pré-validar, mas o IFC 	. The plugin helps to fill in and pre-validate, but the 
+: escolha em Configurações qual exportar.	: choose in Settings which one to export.
+; automático: 	; automatic: 
 A mesma ficha aparece em mais de um arquivo (ex.: fases diferentes): escolha só os arquivos da fase.	The same specification appears in more than one file (e.g. different phases): choose only the files of the phase.
 Arquivo do perfil não encontrado: 	Profile file not found: 
+As fichas aceitam 	The specifications accept 
 Escolha a pasta com os arquivos .ids recebidos do contratante.	Choose the folder with the .ids files received from the client.
 Escolha o esquema IFC alvo no perfil.	Choose the target IFC schema in the profile.
 Esquema alvo do perfil inválido: 	Invalid target schema in the profile: 
@@ -272,6 +278,10 @@ Classificação (tipo predefinido)	Classification (predefined type)
 atributo sem nome definido: conferir pelo texto de instructions	attribute without a defined name: check against the instructions text
 calculada com 'Exportar quantidades base'	calculated with 'Export base quantities'
 calculada com 'Exportar quantidades base' (BaseQuantities do IFC2X3)	calculated with 'Export base quantities' (IFC2X3 BaseQuantities)
+calculado pelo exportador (da função do tipo: Exterior é verdadeiro)	calculated by the exporter (from the type function: Exterior is true)
+calculado pelo exportador (da inclinação)	calculated by the exporter (from the slope)
+calculado pelo exportador (do uso estrutural do elemento)	calculated by the exporter (from the structural use of the element)
+calculado pelo exportador (o nome do tipo)	calculated by the exporter (the type name)
 material do elemento no Revit	element material in Revit
 nome de conjunto ou propriedade por restrição: conferir à mão	property set or property name given by a restriction: check by hand
 o exportador do Revit 	the Revit exporter 
@@ -290,11 +300,14 @@ só sai exportando do Revit 2027	it only gets to the IFC exporting from Revit 20
  (nome escrito errado?). A auditoria da buildingSMART recusa; o exportador do Revit trata como conjunto do usuário.	 (name misspelled?). The buildingSMART audit refuses it; the Revit exporter treats it as a user set.
  (número com ponto decimal, ex.: 42.3)	 (number with a decimal point, e.g. 42.3)
  (use 'true' ou 'false', em minúsculas)	 (use 'true' or 'false', in lowercase)
- O IfcTester aceita e lê qualquer texto diferente de 'false' como verdadeiro.	 IfcTester accepts it and reads any text other than 'false' as true.
+ A IfcTester lê '	 IfcTester reads '
+ A IfcTester lê o texto vazio como falso: nela a ficha confere o valor falso, e o resultado difere do plugin.	 IfcTester reads the empty text as false: there the specification checks the value false, and the result differs from the plugin.
  atende à restrição do nome	 meets the name restriction
+ não está entre as restrições do IDS 1.0 (lista, padrão, intervalo e tamanho)	 is not among the IDS 1.0 restrictions (enumeration, pattern, bounds and length)
  não é texto.	 is not text.
  é derivado e não pode ser verificado	 is derived and cannot be checked
  é inverso e não pode ser verificado	 is inverse and cannot be checked
+' como verdadeiro	' as true
 ' de 	' of 
 ' deve ser escrita em maiúsculas (ex.: IFCWALL).	' must be written in uppercase (e.g. IFCWALL).
 ' fora da lista de 	' outside the list of 
@@ -308,9 +321,12 @@ só sai exportando do Revit 2027	it only gets to the IFC exporting from Revit 20
 ' usa o prefixo dos conjuntos padrão, mas não existe em 	' uses the prefix of the standard sets, but does not exist in 
 ) não tem valor simples: só dá para exigir que exista (	) has no simple value: it can only be required to exist (
 ): nenhum elemento pode passar.	): no element can pass.
+, o contrário do escrito	, the opposite of what is written
 . O exportador do Revit descarta propriedades fora do conjunto padrão.	. The Revit exporter drops properties outside the standard set.
 . O exportador do Revit trata como conjunto do usuário.	. The Revit exporter treats it as a user property set.
 : a barra não separa opções num valor simples (use uma lista no .ids)	: the bar does not separate options in a simple value (use a list in the .ids)
+: nela a ficha confere o valor verdadeiro, e o resultado difere do plugin.	: there the specification checks the value true, and the result differs from the plugin.
+: nem o plugin nem a IfcTester conferem o valor por ela.	: neither the plugin nor IfcTester checks the value against it.
 : pela norma não casa com nenhum elemento.	: by the standard it matches no element.
 ; nenhum elemento atende.	; no element meets it.
 ; o IDS 1.0 pede xs:anyURI.	; IDS 1.0 asks for xs:anyURI.
@@ -491,17 +507,18 @@ BIMinFormation: Remover classificação	BIMinFormation: Remove classification
 Editar grupo, e gravá-la no tipo "	Edit Group, and writing it on the type "
 IfcElementType = 	IfcElementType = 
 No IFC, 	In the IFC, 
+No lance, informe só o código.	On the run, give only the code.
 a ficha vale para toda a entidade (	the specification applies to the whole entity (
+código de classificação dele, sem os outros parâmetros, e uma entidade gravada nele o exporta duas vezes. 	its classification code, without its other parameters, and an entity written on it exports it twice. 
 elemento do grupo 	element of group 
 escolha o tipo predefinido da ficha	choose the specification's predefined type
 o exportador do Revit escreve 	the Revit exporter writes 
 o exportador do Revit não escreve 	the Revit exporter does not write 
 o exportador do Revit não escreve o tipo predefinido de 	the Revit exporter does not write the predefined type of 
 o exportador do Revit não exporta IfcRamp de um elemento que não é rampa do Revit (o elemento fica fora do IFC).	the Revit exporter does not export IfcRamp for an element that is not a Revit ramp (the element is left out of the IFC).
-o lance faz parte da escada: o exportador o escreve como IfcStairFlight sem os 	the run is part of the stair: the exporter writes it as an IfcStairFlight without its 
+o lance faz parte da escada: o exportador o escreve como IfcStairFlight só com o 	the run is part of the stair: the exporter writes it as an IfcStairFlight with only 
 o tipo "	the type "
 ou ele será conferido por ela.	or it will be checked against it.
-parâmetros dele, e uma entidade gravada nele o exporta duas vezes. Remova a classificação do lance.	parameters, and an entity written on it exports it twice. Remove the classification of the run.
 
 # src/BIMinFormation.Revit/Services/ExportService.cs
 \nFichas: 	\nSpecifications: 
@@ -520,9 +537,11 @@ saem sem tipo predefinido nem objeto de tipo (os guarda-corpos também)	come out
 yyyy-MM-dd HH:mm	yyyy-MM-dd HH:mm
 
 # src/BIMinFormation.Revit/Services/FillService.cs
+\nEm conflito entre fichas do .ids: 	\nIn conflict between specifications of the .ids: 
 \nInválidos: 	\nInvalid: 
 \nJá corretos: 	\nAlready correct: 
 \nPendentes: 	\nPending: 
+ (as fichas pedem tipos diferentes para a mesma propriedade; nenhum valor atende às duas)	 (the specifications ask different types for the same property; no value meets both)
  (vale para outro tipo; a ficha pede conjuntos de outro tipo)	 (it applies to another type; the specification asks for sets of another type)
  fichas	 specifications
  para 	 for 
@@ -631,9 +650,11 @@ Classificação removida: 	Classification removed:
 ELEMENTO	ELEMENT
 ENTIDADE IFC	IFC ENTITY
 Elementos: 	Elements: 
+FICHA	SPECIFICATION
 FICHA (	SPECIFICATION (
 FICHAS QUE VALEM	SPECIFICATIONS THAT APPLY
 Fechar	Close
+Fichas reconhecidas por: 	Specifications recognized by: 
 Há escolhas não aplicadas. Fechar descarta essas escolhas. Continuar?	There are choices not applied. Closing discards them. Continue?
 Remover a classificação de 	Remove the classification of 
 Remover classificação	Remove classification
@@ -699,11 +720,15 @@ Tipo predefinido:	Predefined type:
 nenhuma ficha vale só por esta entidade	no specification applies by this entity alone
 
 # src/BIMinFormation.Revit/UI/FillForm.cs
+\n\nPara ver no Preencher, desmarque nas Configurações "Esconder no Preencher as exigências sem valor a preencher".	\n\nTo see them in Fill In Parameters, untick "Hide in Fill In Parameters the requirements with no value to fill in" in the Settings.
  (SI, como o IDS pede)	 (SI, as the IDS requires)
+ (bSDD)	 (bSDD)
  (no tipo)	 (on the type)
  elemento(s) com valores travados	 element(s) with locked values
  elemento(s) de 	 element(s) of 
+ elemento(s) selecionado(s) no Revit fora da lista pelos filtros (busca, ficha ou "Só com pendências").	 element(s) selected in Revit left out of the list by the filters (search, specification or "Pending only").
  elemento(s). O modelo não é salvo automaticamente. Continuar?	 element(s). The model is not saved automatically. Continue?
+ exigência(s) escondida(s), sem valor a preencher aqui: 	 requirement(s) hidden, with no value to fill in here: 
  grupo(s)	 group(s)
  grupo(s) desagrupado(s). Os elementos já podem ser preenchidos.	 group(s) ungrouped. The elements can now be filled in.
  grupo(s), 	 group(s), 
@@ -722,6 +747,7 @@ nenhuma ficha vale só por esta entidade	no specification applies by this entity
 (só o Revit 2027): ela fica com o cálculo do exportador.	(only Revit 2027): it stays with the exporter calculation.
 (todas)	(all)
 . Confira e clique em Aplicar.	. Check and click Apply.
+. Os valores são gravados ao Aplicar.	. The values are written on Apply.
 . Selecione os elementos e cole (Ctrl+V).	. Select the elements and paste (Ctrl+V).
 Aplicar (	Apply (
 BIMinFormation — Informações do projeto	BIMinFormation — Project Information
@@ -738,8 +764,8 @@ Copiar valores	Copy values
 Desagrupar os grupos de modelo	Ungroup the model groups
 Desagrupar...	Ungroup...
 Digite no SI (como o IDS) ou com a unidade: 	Type it in SI (as the IDS) or with the unit: 
-FICHA	SPECIFICATION
 Ficha:	Specification:
+Fichas atualizadas pelo valor digitado (ainda não gravado): 	Specifications updated by the typed value (not written yet): 
 Informações do projeto...	Project Information...
 Instrução do .ids: 	.ids instruction: 
 Na unidade do projeto: 	In the project units: 
@@ -763,6 +789,7 @@ Vinculado ao parâmetro do Revit "	Linked to the Revit parameter "
 Vincular ao Revit...	Link to Revit...
 aberto; salve uma cópia antes, se quiser guardar os grupos.	open; save a copy first if you want to keep the groups.
 aplicar o Preencher	apply Fill In Parameters
+atualizar as fichas do elemento	update the element's specifications
 desagrupar	ungroup
 exportado depois, e o Revit não deixa o parâmetro voltar a vazio (só o Ctrl+Z desfaz). Informar mesmo assim?	exported afterwards, and Revit does not let the parameter go back to empty (only Ctrl+Z undoes it). Enter it anyway?
 informações do projeto	project information
@@ -770,6 +797,7 @@ no IFC) e são preenchidos como os outros. O modelo perde a propagação: uma mu
 não chega mais a eles, e o IFC deixa de ter os IfcGroup. Desfaz com Ctrl+Z enquanto o arquivo estiver 	no longer reaches them, and the IFC no longer has the IfcGroup. Undo with Ctrl+Z while the file is 
 o exportador leria o parâmetro vinculado em todos os elementos do conjunto).	the exporter would read the linked parameter on every element of the property set).
 plugin não consegue abrir. Desagrupados, os elementos continuam os mesmos (mesmo ID e mesmo GlobalId 	plugin cannot open. Ungrouped, the elements stay the same (same ID and same GlobalId 
+vem do modelo; confira no IFC	comes from the model; check it in the IFC
 vincular ao Revit	link to Revit
 
 # src/BIMinFormation.Revit/UI/LinkForm.cs

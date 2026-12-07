@@ -28,6 +28,19 @@ namespace BIMinFormation.Revit.Services
                 ? Tr.T("Classificação") + " / " + (Requirement.Name ?? Tr.T("qualquer sistema"))
                 : Requirement.Name ?? Requirement.Key;
 
+        /// <summary>The label with the official Portuguese name of an IFC property (bSDD), in the Portuguese interface.</summary>
+        public string DisplayLabel => Requirement.Kind == FacetKind.Property
+            ? Requirement.PropertySet + " / " + BsddNames.WithName(Requirement.Name!, BsddNames.Property(Requirement.PropertySet, Requirement.Name, Uri))
+            : Label;
+
+        /// <summary>Official Portuguese definition of an IFC property (bSDD), or <c>null</c>.</summary>
+        public string? Definition => Requirement.Kind == FacetKind.Property
+            ? BsddNames.Definition(Requirement.PropertySet, Requirement.Name, Uri)
+            : null;
+
+        /// <summary>The bSDD uri of the requirement: any of the specifications joined in it may declare it.</summary>
+        private string? Uri => Requirement.Facets.Select(f => f.Uri).FirstOrDefault(u => u != null);
+
         /// <summary>
         /// Classification required by the IDS: the system (<c>null</c> = any) written with the code in the exporter format,
         /// <c>[System]Code</c>, in the <c>ClassificationCode</c> parameter.
@@ -91,6 +104,12 @@ namespace BIMinFormation.Revit.Services
         public string? NotWritten { get; set; }
 
         /// <summary>
+        /// Standard property the exporter writes by itself when the parameter is empty (see
+        /// <see cref="ValueOrigins.CalculatedStandard"/>): where it takes the value; <c>null</c> = not calculated.
+        /// </summary>
+        public string? CalculatedBy { get; set; }
+
+        /// <summary>
         /// The element is in a model group and the parameter cannot vary by group instance (length, angle, number, integer,
         /// yes/no): Revit only changes it in Edit Group. The reason; <c>null</c> = writable.
         /// </summary>
@@ -135,6 +154,13 @@ namespace BIMinFormation.Revit.Services
         public CellResult Evaluate()
         {
             var result = NotWritten != null ? new CellResult(CellStatus.NotExportable, NotWritten)
+                // empty, the exporter writes it from the model (in a model group too): nothing pending; a value asked by the
+                // .ids is checked in the IFC (the plugin does not know the one the exporter calculates)
+                : CalculatedBy != null && Conflict == null && !Linked && Typed == null && (ModelValue == null || ModelValue.IsEmpty)
+                  && Requirement.Cardinality != FacetCardinality.Prohibited
+                ? (Requirement.Values.Count == 0
+                    ? new CellResult(CellStatus.Automatic, CalculatedBy)
+                    : new CellResult(CellStatus.Manual, CalculatedBy + Tr.T("; confira o valor no IFC")))
                 : GroupLocked != null && Conflict == null && !Linked && (ModelValue == null || ModelValue.IsEmpty)
                 ? new CellResult(Requirement.Cardinality == FacetCardinality.Optional ? CellStatus.Optional : CellStatus.Pending, GroupLocked)
                 : GroupLocked != null && Conflict == null && !Linked
@@ -228,7 +254,9 @@ namespace BIMinFormation.Revit.Services
                 return result.Status == CellStatus.Ok ? Tr.T("vinculado") : Tr.T("vínculo vazio");
             }
 
-            if (GroupLocked != null && (result.Status == CellStatus.Manual || result.Status == CellStatus.Pending)) return Tr.T("em grupo");
+            // not when the exporter calculates the value: the group is not why it has none
+            bool calculated = CalculatedBy != null && result.Message != null && result.Message.StartsWith(CalculatedBy, StringComparison.Ordinal);
+            if (GroupLocked != null && !calculated && (result.Status == CellStatus.Manual || result.Status == CellStatus.Pending)) return Tr.T("em grupo");
 
             switch (result.Status)
             {
@@ -314,6 +342,40 @@ namespace BIMinFormation.Revit.Services
 
         public List<FillCellModel> Pending() =>
             Cells.Where(c => c.Evaluate().Status == CellStatus.Pending).ToList();
+
+        /// <summary>What the row was planned from: the model read, and the element as it is in the model.</summary>
+        internal FillSnapshot? Snapshot { get; set; }
+
+        internal ElementState? State { get; set; }
+
+        /// <summary>
+        /// Values typed in requirements that a change of a condition took away (another Sistema_Construtivo): they come back
+        /// with the condition, and are not written while hidden.
+        /// </summary>
+        internal Dictionary<string, string> Stash { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    }
+
+    /// <summary>The model read and the recognition shared by the rows of one Fill In Parameters build.</summary>
+    internal sealed class FillSnapshot
+    {
+        public ModelState Model { get; }
+        public Recognizer Recognizer { get; }
+
+        /// <summary>Properties some specification applies by (<c>Info_Group.Sistema_Construtivo = 'Alvenaria'</c>).</summary>
+        public HashSet<(string Set, string Property)> Conditions { get; }
+
+        public FillSnapshot(ModelState model, IReadOnlyList<Specification> specifications)
+        {
+            Model = model;
+            Recognizer = new Recognizer(specifications);
+            Conditions = new HashSet<(string, string)>(specifications
+                .SelectMany(s => s.Applicability.Facets.OfType<PropertyFacet>())
+                .Where(p => p.PropertySet is SimpleValue && p.BaseName is SimpleValue)
+                .Select(p => (((SimpleValue)p.PropertySet).Text, ((SimpleValue)p.BaseName).Text)));
+        }
+
+        public bool IsCondition(FillCellModel cell) =>
+            cell.Requirement.Kind == FacetKind.Property && Conditions.Contains((cell.Requirement.PropertySet!, cell.Requirement.Name!));
     }
 
     public sealed class FillSummary
@@ -322,10 +384,19 @@ namespace BIMinFormation.Revit.Services
         public int AlreadyCorrect { get; set; }
         public int Pending { get; set; }
         public int Invalid { get; set; }
+
+        /// <summary>
+        /// Cells in conflict between specifications of the .ids (the same property asked with different types): no value
+        /// meets both, so they are not values to fix; counted apart from the invalid ones (2,886 in the Snowdon Towers sample).
+        /// </summary>
+        public int Conflicts { get; set; }
+
         public List<string> Failures { get; } = new List<string>();
 
         public override string ToString() =>
             Tr.T("Gravados: ") + Written + Tr.T("\nJá corretos: ") + AlreadyCorrect + Tr.T("\nPendentes: ") + Pending + Tr.T("\nInválidos: ") + Invalid
+            + (Conflicts > 0 ? Tr.T("\nEm conflito entre fichas do .ids: ") + Conflicts
+                               + Tr.T(" (as fichas pedem tipos diferentes para a mesma propriedade; nenhum valor atende às duas)") : "")
             + Tr.T("\nFalhas: ") + Failures.Count + (Failures.Count > 0 ? "\n\n" + string.Join("\n", Failures.Take(20)) : "");
     }
 
@@ -335,11 +406,14 @@ namespace BIMinFormation.Revit.Services
         public static List<FillElementRow> BuildRows(Document document, PluginContext context)
         {
             var model = ModelCache.Read(document, context);
-            var recognizer = new Recognizer(context.Library.Specifications);
+            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var recognizer = snapshot.Recognizer;
             var rows = new List<FillElementRow>();
             int order = 0;
             foreach (var element in ModelReader.ModelElements(document))
             {
+                // a stair run goes out with its classification code only (set in the Classification): nothing to fill
+                if (ModelReader.IsPlainRun(element)) continue;
                 var state = model.Find(element.Id.IdValue().ToString());
                 if (state == null)
                 {
@@ -355,6 +429,8 @@ namespace BIMinFormation.Revit.Services
                     Name = element.Name,
                     Category = element.Category?.Name ?? "",
                     Specifications = recognition.Specifications.ToList(),
+                    Snapshot = snapshot,
+                    State = state,
                 };
                 if (recognition.Specifications.Count > 0)
                 {
@@ -385,6 +461,8 @@ namespace BIMinFormation.Revit.Services
                         Name = name,
                         Category = project.Category?.Name ?? "",
                         Specifications = recognition.Specifications.ToList(),
+                        Snapshot = snapshot,
+                        State = state,
                     };
                     row.Cells = Cells(project, state, recognition.Specifications, context, row.Notes);
                     rows.Add(row);
@@ -392,6 +470,92 @@ namespace BIMinFormation.Revit.Services
             }
 
             return rows;
+        }
+
+        /// <summary>
+        /// Plans the row again with the values typed in it, before Apply: a value typed in a property a specification applies
+        /// by (Sistema_Construtivo = Alvenaria / Drywall) shows the requirements of that specification at once, and hides
+        /// those of the one that no longer applies; their typed values wait in <see cref="FillElementRow.Stash"/> (user
+        /// feedback of 07/12/2026). Nothing is written. Returns whether the specifications changed.
+        /// </summary>
+        public static bool Replan(Document document, PluginContext context, FillElementRow row)
+        {
+            if (row.Snapshot == null || row.State == null) return false;
+            var typed = row.Cells.Where(c => c.Typed != null && !c.Linked && row.Snapshot.IsCondition(c)).ToList();
+            var state = typed.Count == 0 ? row.State : WithTyped(row.State, typed);
+            var specifications = row.Snapshot.Recognizer.Recognize(state, row.Snapshot.Model).Specifications.ToList();
+            if (specifications.Count == row.Specifications.Count && specifications.All(row.Specifications.Contains)) return false;
+
+            var element = document.GetElement(row.Id);
+            if (element == null) return false;
+            // a cell brought back to the model value (Typed null) leaves the stash: otherwise the old edit came back
+            // (Alvenaria in the model, Drywall typed, back to Alvenaria: Drywall returned; Neon's audit of 07/12/2026)
+            foreach (var cell in row.Cells.Where(c => !c.FromIds))
+            {
+                if (cell.Typed != null) row.Stash[cell.Key] = cell.Typed;
+                else row.Stash.Remove(cell.Key);
+            }
+            var notes = new List<string>();
+            // the cells read the element as it is in the model: the typed values are edits to write, not model values
+            var cells = specifications.Count == 0 ? new List<FillCellModel>() : Cells(element, row.State, specifications, context, notes);
+            foreach (var cell in cells.Where(c => !c.Linked && !c.Derived))
+            {
+                if (!row.Stash.TryGetValue(cell.Key, out var value)) continue;
+                if (cell.ModelValue != null && !cell.ModelValue.IsEmpty && cell.ModelValue.ToString() == value) continue;
+                cell.Typed = value;
+                cell.FromIds = false;
+            }
+
+            row.Specifications = specifications;
+            row.Cells = cells;
+            row.Notes = notes;
+            return true;
+        }
+
+        /// <summary>The element with the typed values of the condition properties, as the recognition would read them.</summary>
+        private static ElementState WithTyped(ElementState state, IReadOnlyList<FillCellModel> typed)
+        {
+            var sets = state.PropertySets.ToDictionary(p => p.Name, p => p.Properties.ToList(), StringComparer.Ordinal);
+            var order = state.PropertySets.Select(p => p.Name).ToList();
+            foreach (var cell in typed)
+            {
+                string set = cell.Requirement.PropertySet!, name = cell.Requirement.Name!;
+                if (!sets.TryGetValue(set, out var properties))
+                {
+                    sets[set] = properties = new List<PropertyState>();
+                    order.Add(set);
+                }
+
+                int index = properties.FindIndex(p => p.Name == name);
+                var old = index >= 0 ? properties[index] : null;
+                string? dataType = old?.DataType ?? cell.DataType;
+                var values = cell.Typed!.Length == 0 ? new List<StateValue>() : new List<StateValue> { TypedValue(cell.Typed, dataType) };
+                var property = new PropertyState(name, old?.Kind ?? PropertyKind.Single, dataType, values, old?.Source ?? PropertySource.Occurrence);
+                if (index >= 0) properties[index] = property;
+                else properties.Add(property);
+            }
+
+            return new ElementState(state.Id, state.Entity, state.TypeEntity, state.PredefinedType, state.IsUserDefined, state.Attributes,
+                order.Select(n => new PropertySetState(n, sets[n])).ToList(), state.Classifications, state.Material, state.Relations);
+        }
+
+        private static StateValue TypedValue(string text, string? dataType)
+        {
+            switch (IfcDataTypes.Classify(dataType))
+            {
+                case IfcValueKind.Boolean:
+                    if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)) return StateValue.Of(true);
+                    if (string.Equals(text, "false", StringComparison.OrdinalIgnoreCase)) return StateValue.Of(false);
+                    break;
+                case IfcValueKind.Integer:
+                    if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long integer)) return StateValue.Of(integer);
+                    break;
+                case IfcValueKind.Real:
+                    if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) return StateValue.Of(number);
+                    break;
+            }
+
+            return StateValue.Of(text);
         }
 
         internal static List<FillCellModel> Cells(Element element, ElementState state, IReadOnlyList<Specification> specs,
@@ -459,6 +623,7 @@ namespace BIMinFormation.Revit.Services
 
                         // a Qto with an installed parameter: empty, the exporter calculates; with a value, the exporter writes it
                         cell.Parameter = requirement.PropertySet + "." + requirement.Name + (cell.OnType ? "[Type]" : "");
+                        if (origin.Origin == ValueOrigin.StandardParameter) cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!);
                         if (origin.Origin == ValueOrigin.ExporterQuantity)
                         {
                             cell.NotWritten ??= context.DroppedWeight(state.Entity, requirement.PropertySet!, requirement.Name!);
@@ -495,6 +660,10 @@ namespace BIMinFormation.Revit.Services
                     cell.ModelValue = attribute;
                     cell.Parameter = overrideName;
                 }
+
+                // the group lock first: the proposals below are only for writable cells (a value proposed in a locked cell was
+                // never written and hid the exporter's calculation; Neon's audit of 07/12/2026)
+                cell.GroupLocked = GroupLock(element, cell, context);
 
                 // material calculated by the plugin (derived link): the user picks all the materials of the element or one of
                 // them; the choice stays while it is a material of the element, otherwise "all" is proposed as "automatic"
@@ -561,7 +730,6 @@ namespace BIMinFormation.Revit.Services
                 }
 
                 if (cell.Parameter != null && IfcDataTypes.Classify(cell.DataType) == IfcValueKind.Real) cell.Spec = TargetSpec(element, cell, context);
-                cell.GroupLocked = GroupLock(element, cell, context);
                 cells.Add(cell);
             }
 
@@ -687,7 +855,8 @@ namespace BIMinFormation.Revit.Services
             var summary = new FillSummary
             {
                 Pending = rows.Sum(r => r.Pending().Count),
-                Invalid = rows.Sum(r => r.Cells.Count(c => c.Evaluate().Status == CellStatus.Invalid)),
+                Invalid = rows.Sum(r => r.Cells.Count(c => c.Conflict == null && c.Evaluate().Status == CellStatus.Invalid)),
+                Conflicts = rows.Sum(r => r.Cells.Count(c => c.Conflict != null)),
             };
             var cells = rows.SelectMany(r => r.Cells).Where(c => c.ToWrite()).ToList();
             if (cells.Count == 0)

@@ -94,6 +94,46 @@ namespace BIMinFormation.Exporter
         }
 
         /// <summary>
+        /// Standard properties the exporter writes with no parameter, from the model: measured in Revit 2023, 2025, 2026 and
+        /// 2027, IFC2x3 and IFC4 (MeasureSuite.Calculated, user feedback of 06/12/2026: 337 walls in model groups pending in
+        /// Pset_WallCommon.LoadBearing and IsExternal, all of them with the values in the IFC). A value in the parameter
+        /// replaces the calculation. Door ThermalTransmittance came out too, but from the family thermal data, which a family
+        /// may not have: left out.
+        /// </summary>
+        private static readonly Dictionary<(string Set, string Property), string> Calculated = new Dictionary<(string, string), string>
+        {
+            [("Pset_WallCommon", "IsExternal")] = "IsExternalWall",
+            [("Pset_WallCommon", "LoadBearing")] = "LoadBearing",
+            [("Pset_WallCommon", "ExtendToStructure")] = "",
+            [("Pset_WallCommon", "Reference")] = "Reference",
+            [("Pset_SlabCommon", "IsExternal")] = "",
+            [("Pset_SlabCommon", "LoadBearing")] = "LoadBearing",
+            [("Pset_SlabCommon", "PitchAngle")] = "PitchAngle",
+            [("Pset_SlabCommon", "Reference")] = "Reference",
+            [("Pset_DoorCommon", "IsExternal")] = "",
+            [("Pset_DoorCommon", "Reference")] = "Reference",
+            [("Pset_ColumnCommon", "IsExternal")] = "",
+            [("Pset_ColumnCommon", "Reference")] = "Reference",
+        };
+
+        /// <summary>
+        /// Where the exporter takes a standard property it writes with no parameter (see <see cref="Calculated"/>);
+        /// <c>null</c> = it does not write it by itself.
+        /// </summary>
+        public static string? CalculatedStandard(string propertySet, string property)
+        {
+            if (!Calculated.TryGetValue((propertySet, property), out string? kind)) return null;
+            switch (kind)
+            {
+                case "IsExternalWall": return Tr.T("calculado pelo exportador (da função do tipo: Exterior é verdadeiro)");
+                case "LoadBearing": return Tr.T("calculado pelo exportador (do uso estrutural do elemento)");
+                case "PitchAngle": return Tr.T("calculado pelo exportador (da inclinação)");
+                case "Reference": return Tr.T("calculado pelo exportador (o nome do tipo)");
+                default: return Tr.T("calculado pelo exportador");
+            }
+        }
+
+        /// <summary>
         /// The exporter writes a quantity given in its <c>Qto_</c> parameter for any entity only from Revit 2027 on. Measured
         /// with a slab: Revit 2025 and 2026 ignore the parameter (they calculate the slab quantities themselves) and Revit 2023
         /// fails to export the slab ("unexpected error"). Before 2027 the quantities stay with the exporter.

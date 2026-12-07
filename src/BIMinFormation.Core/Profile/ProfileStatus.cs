@@ -78,12 +78,25 @@ namespace BIMinFormation.Core.Profile
             }
 
             var versions = library.Specifications.SelectMany(s => s.IfcVersions).Distinct().OrderBy(v => v).ToList();
+            // "Automatic (from the .ids)": the newest version every specification accepts (ifcVersion="IFC4 IFC4X3_ADD2" in
+            // the user's library, decision of 07/12/2026), among those this Revit exports in full; the user may still choose
+            var common = versions.Where(v => library.Specifications.All(s => s.IfcVersions.Contains(v))).ToList();
+            IfcSchemaVersion? automatic = common.Count == 0 ? (IfcSchemaVersion?)null : Automatic(common, exporter);
+            int informative = 0; // messages that do not make the profile a warning
             if (versions.Count > 1)
             {
-                messages.Add(Tr.T("Versões IFC misturadas nos arquivos: ") + string.Join(", ", versions.Select(Name)) + ".");
+                string accepted = common.Count == versions.Count
+                    ? Tr.T("As fichas aceitam ") + List(versions.Select(Name).ToList())
+                    : Tr.T("Versões IFC misturadas nos arquivos: ") + string.Join(", ", versions.Select(Name));
+                messages.Add(accepted + (profile.Schema != null ? "."
+                    : automatic != null ? Tr.T("; automático: ") + Name(automatic.Value) + Tr.T(" (troque em Configurações).")
+                    : Tr.T(": escolha em Configurações qual exportar.")));
+                // the specifications accept several versions and one is in use (chosen or automatic): information, not a
+                // warning (the status stayed yellow for good; Neon's audit of 07/12/2026)
+                if (common.Count == versions.Count && (profile.Schema != null || automatic != null)) informative++;
             }
 
-            IfcSchemaVersion? schema = profile.Schema ?? (versions.Count == 1 ? versions[0] : (IfcSchemaVersion?)null);
+            IfcSchemaVersion? schema = profile.Schema ?? automatic;
             if (profile.TargetSchema != null && profile.Schema == null)
             {
                 messages.Add(Tr.T("Esquema alvo do perfil inválido: ") + profile.TargetSchema + ".");
@@ -125,9 +138,21 @@ namespace BIMinFormation.Core.Profile
                              + (schema != null ? ", " + Name(schema.Value) : "")
                              + (errors > 0 ? ", " + errors + Tr.T(" erro(s)") : "")
                              + (warnings > 0 ? ", " + warnings + Tr.T(" aviso(s)") : "") + ".";
-            var level = missing.Count > 0 || errors > 0 || messages.Count > 0 ? StatusLevel.Warning : StatusLevel.Ok;
+            var level = missing.Count > 0 || errors > 0 || messages.Count > informative ? StatusLevel.Warning : StatusLevel.Ok;
             return new ProfileStatus(level, summary, messages, library, schema);
         }
+
+        /// <summary>
+        /// The newest of the versions that this Revit exports in full (IFC 4.3 with quantities only from 2026; 2023.1 has the
+        /// experimental one and 2025 only the Reference View); when none, the newest.
+        /// </summary>
+        public static IfcSchemaVersion Automatic(IReadOnlyList<IfcSchemaVersion> versions, ExporterCatalog exporter) =>
+            versions.Where(v => exporter.CanExport(v) && (v != IfcSchemaVersion.Ifc4X3Add2 || exporter.Ifc4x3WithQuantities))
+                .DefaultIfEmpty(versions.Max()).Max();
+
+        /// <summary>"IFC2X3, IFC4 e IFC4X3_ADD2".</summary>
+        private static string List(IReadOnlyList<string> items) =>
+            items.Count <= 1 ? string.Join("", items) : string.Join(", ", items.Take(items.Count - 1)) + Tr.T(" e ") + items[items.Count - 1];
 
         public static string Name(IfcSchemaVersion version) =>
             version switch

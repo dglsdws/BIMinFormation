@@ -116,7 +116,7 @@ namespace BIMinFormation.Revit.Adapter
         public static (int Sets, int Properties) Restrict(IFCParameterTemplate template, PropertySetupType type, ExportSetup setup)
         {
             bool quantities = type == PropertySetupType.IfcBaseQuantities;
-            var requested = setup.OnlyRequested ? setup.RequestedSets : null;
+            var requested = setup.OnlyRequested && (!quantities || setup.RestrictQuantities) ? setup.RequestedSets : null;
             var known = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach (var version in new[] { IfcSchemaVersion.Ifc2X3, IfcSchemaVersion.Ifc4, IfcSchemaVersion.Ifc4X3Add2 })
             {

@@ -46,6 +46,8 @@ namespace BIMinFormation.Revit.UI
 
         internal string SummaryText => _summary.Text;
 
+        internal (string Text, string Tip) SpecHeader => SpecColumn < 0 ? ("", "") : (_grid.Columns[SpecColumn].HeaderText, _grid.Columns[SpecColumn].ToolTipText);
+
         public ClassificationForm(UIApplication application, Document document, RevitQueue queue, PluginContext context, List<ClassificationRow> rows)
             : base(application, document, queue, context)
         {
@@ -101,7 +103,12 @@ namespace BIMinFormation.Revit.UI
             SpecColumn = -1;
             if (_scheme.IdentitySpecifications.Count > 0)
             {
-                SpecColumn = _grid.Columns.Add(UiKit.TextColumn(Tr.T("FICHA (") + string.Join(", ", _scheme.Identities) + ")", 22));
+                // one identity fits in the header; many (a library with several Info_Group conditions) made it many lines tall: they go
+                // in the tooltip (user feedback of 07/12/2026)
+                var identities = _scheme.Identities.ToList();
+                string header = identities.Count == 1 ? Tr.T("FICHA (") + identities[0] + ")" : Tr.T("FICHA");
+                SpecColumn = _grid.Columns.Add(UiKit.TextColumn(header, 22));
+                _grid.Columns[SpecColumn].ToolTipText = Tr.T("Fichas reconhecidas por: ") + string.Join(", ", identities);
                 _grid.Columns[SpecColumn].DefaultCellStyle.ForeColor = Color.FromArgb(0, 84, 147);
                 share -= 22;
             }
@@ -267,7 +274,7 @@ namespace BIMinFormation.Revit.UI
         /// Row with an applied specification (recognized in the model) that can be removed, or a stair run with an entity
         /// (it goes out twice: see ModelReader.HasExportAs).
         /// </summary>
-        private static bool Removable(ClassificationRow row) => row.Classifications.Count > 0 || row.IsStairRun;
+        private static bool Removable(ClassificationRow row) => row.Classifications.Count > 0 || row.RunWithEntity;
 
         /// <summary>
         /// Removes the applied Classification of the selected elements (identity, entity, predefined type), after confirmation.

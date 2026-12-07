@@ -52,3 +52,8 @@ add-in. There is also a `.zip` to install by copying a folder (instructions insi
 ## License
 
 MIT, © 2026 Douglas W. Santos. See [LICENSE](LICENSE).
+
+The official Portuguese names and definitions of the IFC 4.3 properties and classes in
+`src/BIMinFormation.Ids/Text/bsdd-pt-BR.txt` come from the buildingSMART Data Dictionary (bSDD), © buildingSMART
+International, under [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/), unchanged; they are not
+covered by the MIT license.

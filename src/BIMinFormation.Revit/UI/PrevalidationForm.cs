@@ -452,7 +452,11 @@ namespace BIMinFormation.Revit.UI
                 _detail.SelectionColor = pass ? UiKit.Done : fail ? UiKit.Pending : requirement.ByExporter ? UiKit.Muted : UiKit.Warning;
                 _detail.AppendText(pass ? "✓ " : fail ? "✗ " : "? ");
                 _detail.SelectionColor = SystemColors.ControlText;
-                _detail.AppendText(requirement + "\n");
+                // the official Portuguese name of an IFC property (bSDD) after the IFC one
+                string? name = requirement.Facet is PropertyFacet { PropertySet: SimpleValue set, BaseName: SimpleValue property } facet
+                    ? BsddNames.Property(set.Text, property.Text, facet.Uri)
+                    : null;
+                _detail.AppendText(BsddNames.WithName(requirement.Label, name) + (requirement.Reason != null ? ": " + requirement.Reason : "") + "\n");
             }
 
             _detail.SelectionStart = 0;
