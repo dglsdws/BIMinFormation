@@ -51,3 +51,8 @@ pergunta sobre o add-in não assinado. Também há um `.zip` para instalar copia
 ## Licença
 
 MIT, © 2026 Douglas W. Santos. Veja [LICENSE](LICENSE).
+
+Os nomes e definições oficiais em português das propriedades e classes do IFC 4.3 em
+`src/BIMinFormation.Ids/Text/bsdd-pt-BR.txt` vêm do buildingSMART Data Dictionary (bSDD), © buildingSMART
+International, sob [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/), sem alteração; não estão sob a
+licença MIT.
