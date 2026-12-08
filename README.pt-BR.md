@@ -9,7 +9,8 @@ em inglês.
 ## O que faz
 
 - **Configurações**: escolhe a pasta e os arquivos `.ids` do projeto e mostra o que foi encontrado (fichas, esquema IFC,
-  defeitos do arquivo).
+  defeitos do arquivo). Quando as fichas aceitam mais de uma versão IFC, usa a mais nova que este Revit exporta
+  completa, e você pode escolher outra.
 - **Classificação**: indica, para cada elemento, a ficha do `.ids` que vale para ele (entidade IFC, tipo predefinido,
   identificação).
 - **Preencher Parâmetros**: mostra o que cada ficha exige do elemento e grava os valores nos parâmetros do Revit,

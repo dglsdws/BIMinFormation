@@ -9,7 +9,8 @@ English and Brazilian Portuguese.
 ## What it does
 
 - **Settings**: picks the project's `.ids` folder and files and shows what was found (specifications, IFC schema,
-  defects in the files).
+  defects in the files). When the specifications accept more than one IFC version, it uses the newest one this Revit
+  exports in full, and you can pick another.
 - **Classification**: sets, for each element, the `.ids` specification that applies to it (IFC entity, predefined type,
   identification).
 - **Fill In Parameters**: shows what each specification requires from the element and writes the values to Revit
