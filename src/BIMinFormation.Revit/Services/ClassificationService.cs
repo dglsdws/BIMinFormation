@@ -275,6 +275,13 @@ namespace BIMinFormation.Revit.Services
                 effective[row] = effective[row].AsUserDefined();
             }
 
+            foreach (var row in pending.Where(r => ModelReader.DropsBasicWallStandard(document.GetElement(r.Id), effective[r].PredefinedType)))
+            {
+                summary.Notes.Add(row.ElementText + ": " + Tr.T("o exportador do Revit 2027 não escreve STANDARD numa parede básica (o tipo sai NOTDEFINED ")
+                                  + Tr.T("e a parede sem valor), e o IDS não lê tipo predefinido. Escolha outro valor, ou peça à autoria do IDS ")
+                                  + Tr.T("a ficha sem tipo predefinido."));
+            }
+
             if (pending.Any(r => effective[r].ObjectType != null))
             {
                 writer.Ensure(Overrides.Request("IfcObjectType"), categories);

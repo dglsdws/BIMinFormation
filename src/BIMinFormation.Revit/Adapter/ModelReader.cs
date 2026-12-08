@@ -242,6 +242,35 @@ namespace BIMinFormation.Revit.Adapter
 #endif
             ;
 
+        /// <summary>
+        /// Predefined type of a basic wall as the IDS reads it in the exported IFC 4 and 4.3 (the IDS takes the type's value
+        /// unless it is NOTDEFINED). From the test exports of 08/12/2026: up to Revit 2026 the wall type goes out STANDARD
+        /// unless another value is given; Revit 2027 writes the value on the type only, the wall itself goes out empty, and
+        /// where 2026 wrote STANDARD the type goes out NOTDEFINED, so the IDS reads no predefined type (feedback of
+        /// 08/12/2026: a specification listing every wall value, NOTDEFINED included, did not reach the walls in the IFC).
+        /// </summary>
+        private string? BasicWallPredefined(Element element, string? entity, string? predefined)
+        {
+            if (!(element is Wall wall) || wall.WallType?.Kind != WallKind.Basic || _schema == null
+                || _schema.Version == IfcSchemaVersion.Ifc2X3 || !(Is(entity, "IfcWall") || Is(entity, "IfcWallStandardCase")))
+            {
+                return predefined;
+            }
+#if REVIT2027
+            return Is(predefined, "STANDARD") || Is(predefined, "NOTDEFINED") ? null : predefined;
+#else
+            return predefined ?? "STANDARD";
+#endif
+        }
+
+        /// <summary>The 2027 exporter does not write STANDARD on a basic wall (see <see cref="BasicWallPredefined"/>).</summary>
+        public static bool DropsBasicWallStandard(Element element, string? predefined) =>
+#if REVIT2027
+            element is Wall wall && wall.WallType?.Kind == WallKind.Basic && Is(predefined, "STANDARD");
+#else
+            false;
+#endif
+
         private static bool Is(string? text, string expected) => string.Equals(text, expected, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
@@ -547,6 +576,7 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             if (DropsPredefinedValue(entity, predefined, element is FamilyInstance)) predefined = null;
+            predefined = BasicWallPredefined(element, entity, predefined);
             string? objectType = Text(own, "IfcObjectType") ?? Text(typeIndex, "IfcObjectType[Type]");
             bool userDefined = predefined == "USERDEFINED";
             if (userDefined)
