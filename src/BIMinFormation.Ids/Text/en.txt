@@ -524,13 +524,12 @@ Editar grupo, e gravá-la no tipo "	Edit Group, and writing it on the type "
 IfcElementType = 	IfcElementType = 
 No IFC, 	In the IFC, 
 No lance, informe só o código.	On the run, give only the code.
-a ficha sem tipo predefinido.	the specification without a predefined type.
 a ficha vale para toda a entidade (	the specification applies to the whole entity (
 código de classificação dele, sem os outros parâmetros, e uma entidade gravada nele o exporta duas vezes. 	its classification code, without its other parameters, and an entity written on it exports it twice. 
-e a parede sem valor), e o IDS não lê tipo predefinido. Escolha outro valor, ou peça à autoria do IDS 	and the wall without a value), and the IDS reads no predefined type. Choose another value, or ask the IDS author for 
 elemento do grupo 	element of group 
 escolha o tipo predefinido da ficha	choose the specification's predefined type
-o exportador do Revit 2027 não escreve STANDARD numa parede básica (o tipo sai NOTDEFINED 	the Revit 2027 exporter does not write STANDARD on a basic wall (the type goes out NOTDEFINED 
+gravado como USERDEFINED com esse nome no tipo, que o IDS lê como STANDARD.	written as USERDEFINED with that name on the type, which the IDS reads as STANDARD.
+o exportador do Revit 2027 não escreve STANDARD numa parede básica; 	the Revit 2027 exporter does not write STANDARD on a basic wall; 
 o exportador do Revit escreve 	the Revit exporter writes 
 o exportador do Revit não escreve 	the Revit exporter does not write 
 o exportador do Revit não escreve o tipo predefinido de 	the Revit exporter does not write the predefined type of 

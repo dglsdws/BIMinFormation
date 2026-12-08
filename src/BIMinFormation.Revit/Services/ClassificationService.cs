@@ -275,11 +275,12 @@ namespace BIMinFormation.Revit.Services
                 effective[row] = effective[row].AsUserDefined();
             }
 
-            foreach (var row in pending.Where(r => ModelReader.DropsBasicWallStandard(document.GetElement(r.Id), effective[r].PredefinedType)))
+            // a basic wall in Revit 2027: STANDARD goes out NOTDEFINED; USERDEFINED with the name on the type reaches the IDS
+            foreach (var row in pending.Where(r => ModelReader.DropsBasicWallStandard(document.GetElement(r.Id), effective[r].PredefinedType)).ToList())
             {
-                summary.Notes.Add(row.ElementText + ": " + Tr.T("o exportador do Revit 2027 não escreve STANDARD numa parede básica (o tipo sai NOTDEFINED ")
-                                  + Tr.T("e a parede sem valor), e o IDS não lê tipo predefinido. Escolha outro valor, ou peça à autoria do IDS ")
-                                  + Tr.T("a ficha sem tipo predefinido."));
+                summary.Notes.Add(row.ElementText + ": " + Tr.T("o exportador do Revit 2027 não escreve STANDARD numa parede básica; ")
+                                  + Tr.T("gravado como USERDEFINED com esse nome no tipo, que o IDS lê como STANDARD."));
+                effective[row] = effective[row].AsUserDefined();
             }
 
             if (pending.Any(r => effective[r].ObjectType != null))
@@ -287,7 +288,7 @@ namespace BIMinFormation.Revit.Services
                 writer.Ensure(Overrides.Request("IfcObjectType"), categories);
             }
 
-            if (pending.Any(r => effective[r].ElementType != null && document.GetElement(r.Id) is FamilyInstance))
+            if (pending.Any(r => effective[r].ElementType != null && ModelReader.NameOnType(document.GetElement(r.Id))))
             {
                 writer.Ensure(Overrides.TypeRequest("IfcElementType"), categories);
             }
@@ -325,9 +326,9 @@ namespace BIMinFormation.Revit.Services
                     continue;
                 }
 
-                // USERDEFINED on a family instance: the IDS reads the name from the type (IfcElementType of the Revit type, shared
-                // by every element of the type), so a type that already carries another name cannot take this one
-                var elementType = action.ElementType != null && element is FamilyInstance ? document.GetElement(element.GetTypeId()) as ElementType : null;
+                // USERDEFINED on a family instance (or a basic wall in 2027): the IDS reads the name from the type (IfcElementType
+                // of the Revit type, shared by every element of the type), so a type that already carries another name cannot take this one
+                var elementType = action.ElementType != null && ModelReader.NameOnType(element) ? document.GetElement(element.GetTypeId()) as ElementType : null;
                 string? typeName = elementType?.LookupParameter("IfcElementType")?.AsString();
                 if (elementType != null && !string.IsNullOrEmpty(typeName) && typeName != action.ElementType)
                 {

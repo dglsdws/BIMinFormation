@@ -263,10 +263,30 @@ namespace BIMinFormation.Revit.Adapter
 #endif
         }
 
-        /// <summary>The 2027 exporter does not write STANDARD on a basic wall (see <see cref="BasicWallPredefined"/>).</summary>
-        public static bool DropsBasicWallStandard(Element element, string? predefined) =>
+        /// <summary>
+        /// The 2027 exporter does not write STANDARD on a basic wall, given on the wall or on its type (it goes out NOTDEFINED,
+        /// see <see cref="BasicWallPredefined"/>); USERDEFINED with IfcElementType = STANDARD on the type is read as STANDARD
+        /// by the IDS (MeasureSuite.BasicWallPredefined, IFC 4.3 and IFC4).
+        /// </summary>
+        public static bool DropsBasicWallStandard(Element? element, string? predefined) => BasicWall2027(element) && Is(predefined, "STANDARD");
+
+        /// <summary>
+        /// With USERDEFINED, the IDS reads the name of the IFC type object, which the exporter takes from the type parameter
+        /// IfcElementType or, without it, the family name: a family instance (Revit 2026 and 2027) and a basic wall
+        /// (MeasureSuite.BasicWallPredefined, Revit 2023 to 2027). Elsewhere the name is the element's IfcObjectType.
+        /// </summary>
+        public static bool NameOnType(Element? element) => element is FamilyInstance || element is Wall wall && wall.WallType?.Kind == WallKind.Basic;
+
+        private const bool Exporter2026 =
+#if REVIT2026_OR_GREATER
+            true;
+#else
+            false;
+#endif
+
+        private static bool BasicWall2027(Element? element) =>
 #if REVIT2027
-            element is Wall wall && wall.WallType?.Kind == WallKind.Basic && Is(predefined, "STANDARD");
+            element is Wall wall && wall.WallType?.Kind == WallKind.Basic;
 #else
             false;
 #endif
@@ -582,9 +602,11 @@ namespace BIMinFormation.Revit.Adapter
             if (userDefined)
             {
                 // a family instance goes out with a type object, and the IDS reads USERDEFINED from the type name: the exporter
-                // writes the type parameter IfcElementType or, without it, the family name (measured in Revit 2026 and 2027)
-                predefined = element is FamilyInstance && type is FamilySymbol symbol
-                    ? Text(typeIndex, "IfcElementType") ?? symbol.FamilyName
+                // writes the type parameter IfcElementType or, without it, the family name (measured in Revit 2026 and 2027;
+                // a basic wall the same, MeasureSuite.BasicWallPredefined). A basic wall in 2023 and 2025 has no type name
+                // without IfcElementType, and the IDS reads the wall's ObjectType (IfcObjectType)
+                predefined = NameOnType(element) && type != null
+                    ? Text(typeIndex, "IfcElementType") ?? (element is Wall && !Exporter2026 ? objectType : type.FamilyName)
                     : objectType;
             }
 
