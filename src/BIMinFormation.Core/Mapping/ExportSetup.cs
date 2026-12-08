@@ -126,55 +126,26 @@ namespace BIMinFormation.Core.Mapping
             }
 
             setup.IfcVersion = version;
-            setup.MappingWarnings.AddRange(SameNameSets(specs, catalog, exporter, setup));
             return setup;
         }
 
         /// <summary>
-        /// A standard <c>Pset_</c> property the exporter does not generate as the IDS asks goes in a user set with the same
-        /// name; where the exporter also writes the standard set on the element, the element ends up with two sets of that
-        /// name. IfcTester joins the property names but checks type and value in one set only, so the property may fail
-        /// there even though it is in the IFC (measured in Revit 2026: PR.21.35 CHUVEIRO AUTOMATICO,
-        /// <c>Pset_FireSuppressionTerminalTypeCommon.Status</c>). Joining them would mean turning off every standard set in
-        /// 2023–2026 (one switch for all) and losing the values the exporter calculates (IsExternal, LoadBearing, Slope…),
-        /// so the sets stay as they are and the Export says so. In 2027 the parameter template leaves out a standard set no
-        /// specification asks for, and the warning only applies when one does.
+        /// Whether the exporter writes a standard set (where it applies) with this
+        /// configuration: in 2023–2026 every common set goes out together (one switch), in 2027 the parameter template leaves
+        /// out a standard set no specification asks for when only the requested sets are exported. A standard <c>Pset_</c>
+        /// property the exporter does not generate as the IDS asks is not put in a user set with the same name where this
+        /// holds: the element would get two sets of that name, which the openBIM practice does not admit (IfcTester joins the
+        /// names but checks type and value in one set only; measured in Revit 2026, PR.21.35 CHUVEIRO AUTOMATICO,
+        /// <c>Pset_FireSuppressionTerminalTypeCommon.Status</c>). User decision of 07/12/2026.
         /// </summary>
-        private static IEnumerable<string> SameNameSets(IReadOnlyList<Specification> specifications, IfcSchemaCatalog catalog,
-            ExporterCatalog exporter, ExportSetup setup)
+        internal static System.Func<string, bool> StandardSetWritten(IReadOnlyList<Specification> specifications, IfcSchemaCatalog catalog,
+            ExporterCatalog exporter, bool onlyRequested)
         {
-            var found = new Dictionary<string, (SortedSet<string> Properties, SortedSet<string> Specs)>(System.StringComparer.Ordinal);
-            foreach (var specification in specifications)
-            {
-                var entities = Mapping.PropertySetsFile.Entities(specification, catalog);
-                foreach (var facet in specification.Requirements.Facets.OfType<PropertyFacet>())
-                {
-                    if (!(facet.PropertySet is SimpleValue set) || !(facet.BaseName is SimpleValue name)
-                        || !set.Text.StartsWith("Pset_", System.StringComparison.Ordinal) || catalog.PropertySet(set.Text) == null
-                        || ValueOrigins.Classify(facet, catalog, exporter).Origin != ValueOrigin.CustomParameter)
-                    {
-                        continue;
-                    }
-
-                    bool standardWritten = exporter.Year < 2027
-                        ? setup.CommonPropertySets
-                        : !setup.OnlyRequested || setup.RequestedSets == null || setup.RequestedSets.ContainsKey(set.Text);
-                    if (!standardWritten || !entities.Any(e => catalog.PropertySetApplies(set.Text, e, null))) continue;
-                    if (!found.TryGetValue(set.Text, out var entry))
-                    {
-                        entry = (new SortedSet<string>(System.StringComparer.Ordinal), new SortedSet<string>(System.StringComparer.Ordinal));
-                        found[set.Text] = entry;
-                    }
-
-                    entry.Properties.Add(name.Text);
-                    entry.Specs.Add(specification.Name);
-                }
-            }
-
-            return found.Select(pair => pair.Key + " (" + string.Join(", ", pair.Value.Specs) + Tr.T("): o exportador do Revit ") + exporter.Year
-                                        + Tr.T(" escreve o conjunto padrão e o plugin um conjunto do usuário com o mesmo nome (") + string.Join(", ", pair.Value.Properties)
-                                        + Tr.T(", fora do padrão). O IFC fica com os dois; o IfcTester confere só um deles e pode reprovar essas propriedades, ")
-                                        + Tr.T("embora estejam no IFC. Juntar os dois exigiria desligar todos os conjuntos padrão e perder os valores que o exportador calcula."));
+            var requested = Requested(specifications, catalog, exporter);
+            bool common = !onlyRequested || requested == null
+                          || requested.Keys.Any(k => !k.StartsWith("Qto_", System.StringComparison.Ordinal) && k != "BaseQuantities");
+            return set => exporter.HasStandardSet(set)
+                          && (exporter.Year < 2027 ? common : !onlyRequested || requested == null || requested.ContainsKey(set));
         }
 
         /// <summary>See <see cref="RequestedSets"/>.</summary>

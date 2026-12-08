@@ -24,7 +24,7 @@ namespace BIMinFormation.Ids
             var diagnostics = new List<IdsDiagnostic>();
             foreach (Specification spec in document.Specifications)
             {
-                new SpecAudit(spec, document.FilePath, diagnostics).Run();
+                new SpecAudit(spec, document.FilePath, diagnostics, document.PriorVersion).Run();
             }
 
             return diagnostics;
@@ -36,9 +36,11 @@ namespace BIMinFormation.Ids
             private readonly string? _file;
             private readonly List<IdsDiagnostic> _out;
             private readonly IReadOnlyList<IfcSchemaCatalog> _schemas;
+            private readonly string? _priorVersion;
 
-            public SpecAudit(Specification spec, string? file, List<IdsDiagnostic> output)
+            public SpecAudit(Specification spec, string? file, List<IdsDiagnostic> output, string? priorVersion = null)
             {
+                _priorVersion = priorVersion;
                 _spec = spec;
                 _file = file;
                 _out = output;
@@ -430,7 +432,8 @@ namespace BIMinFormation.Ids
                     else if (!UpperCaseName.IsMatch(name.Replace("_", "")) || name != name.ToUpperInvariant())
                     {
                         Error(DiagnosticCodes.EntityNotUppercase,
-                            Tr.T("Entidade '") + name + Tr.T("' deve ser escrita em maiúsculas (ex.: IFCWALL)."), entity.Line);
+                            Tr.T("Entidade '") + name + Tr.T("' deve ser escrita em maiúsculas (ex.: IFCWALL).")
+                            + (_priorVersion != null ? Tr.T(" O IDS ") + _priorVersion + Tr.T(" aceitava; o 1.0 não.") : ""), entity.Line);
                     }
                 }
             }
@@ -589,6 +592,17 @@ namespace BIMinFormation.Ids
                             Error(DiagnosticCodes.InvalidRegex, Tr.T("Pattern inválido '") + pattern + "': " + error,
                                 restriction.Line);
                         }
+                        else if (AnchorCharacter(pattern) is { } anchor)
+                        {
+                            // XSD patterns always match the whole text and have no anchors: ^ and $ are plain characters, so
+                            // "^.*$" asks for a text that starts with ^ and ends with $ (IfcTester too: elementpath translates
+                            // the pattern with anchors=False; the Finnish TALOTEKNIIKKA files use "^.*$")
+                            Warning(DiagnosticCodes.PatternAnchor,
+                                Tr.T("Pattern '") + pattern + Tr.T("' usa ") + anchor
+                                + Tr.T(" como âncora, mas no xs:pattern o padrão já vale para o texto inteiro e ^ e $ são caracteres comuns: ")
+                                + Tr.T("o plugin e a IfcTester só aceitam um valor que contenha esses caracteres. Peça ao autor que os tire do padrão."),
+                                restriction.Line);
+                        }
                     }
 
                     // not among the four IDS 1.0 restrictions (enumeration, pattern, bounds, length); IfcTester ignores them,
@@ -602,6 +616,24 @@ namespace BIMinFormation.Ids
                             + Tr.T(": nem o plugin nem a IfcTester conferem o valor por ela."), restriction.Line);
                     }
                 }
+            }
+
+            /// <summary>"^", "$" or "^ e $" when the pattern uses them outside a character class and unescaped.</summary>
+            private static string? AnchorCharacter(string pattern)
+            {
+                bool caret = false, dollar = false;
+                int depth = 0;
+                for (int i = 0; i < pattern.Length; i++)
+                {
+                    char c = pattern[i];
+                    if (c == '\\') { i++; continue; }
+                    if (c == '[') depth++;
+                    else if (c == ']' && depth > 0) depth--;
+                    else if (depth == 0 && c == '^') caret = true;
+                    else if (depth == 0 && c == '$') dollar = true;
+                }
+
+                return caret && dollar ? "^" + Tr.T(" e ") + "$" : caret ? "^" : dollar ? "$" : null;
             }
 
             /// <summary>

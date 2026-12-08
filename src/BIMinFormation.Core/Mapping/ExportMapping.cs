@@ -100,6 +100,7 @@ namespace BIMinFormation.Core.Mapping
         private readonly HashSet<string> _customPairs;
         private readonly HashSet<string> _clashes;
         private readonly Dictionary<string, string> _components;
+        private readonly Dictionary<string, string> _sameName;
         private readonly IfcSchemaCatalog? _catalog;
 
         /// <summary>Entities spelled as in the schema, in the order they appear in the specifications.</summary>
@@ -114,9 +115,10 @@ namespace BIMinFormation.Core.Mapping
 
         private ExportMapping(MappingFormat format, Dictionary<string, List<MappedProperty>> byEntity, IReadOnlyList<string> entities,
             IReadOnlyList<string> warnings, IReadOnlyDictionary<string, string> dominant, HashSet<string> customPairs,
-            HashSet<string> clashes, Dictionary<string, string> components, IfcSchemaCatalog catalog)
+            HashSet<string> clashes, Dictionary<string, string> components, IfcSchemaCatalog catalog, Dictionary<string, string> sameName)
         {
             _components = components;
+            _sameName = sameName;
             _catalog = catalog;
             Format = format;
             _byEntity = byEntity;
@@ -159,6 +161,21 @@ namespace BIMinFormation.Core.Mapping
                                             && (propertyType == null || p.PropertyType == propertyType));
 
         /// <summary>
+        /// Why the plugin does not put the set in a user set for an element of the entity (the exporter writes the standard set
+        /// of that name there, see <see cref="ExportSetup.StandardSetWritten"/>); <c>null</c> when it does.
+        /// </summary>
+        public string? SameNameReason(string entity, string propertySet)
+        {
+            if (_sameName.TryGetValue(entity + "\t" + propertySet, out var reason)) return reason;
+            foreach (var ancestor in _catalog?.Ancestry(entity) ?? Enumerable.Empty<IfcEntityInfo>())
+            {
+                if (_sameName.TryGetValue(ancestor.Name + "\t" + propertySet, out reason)) return reason;
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// Parameter name for the property with this type: with the type in the name when it is not the most used one, or when
         /// Revit already has a standard parameter with the simple name (standard Pset exported in a user set).
         /// </summary>
@@ -179,8 +196,11 @@ namespace BIMinFormation.Core.Mapping
             var catalog = IfcSchemaCatalog.For(schema);
             var warnings = new List<string>();
             var requests = new List<(string Spec, List<string> Entities, string Set, string Name, string Type, string? IdsType, ParameterScope Scope)>();
+            var specs = specifications.ToList();
+            var standardWritten = ExportSetup.StandardSetWritten(specs, catalog, exporter, profile.ExportOnlyRequested);
+            var sameName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var specification in specifications)
+            foreach (var specification in specs)
             {
                 var specEntities = PropertySetsFile.Entities(specification, catalog);
                 if (specEntities.Count == 0)
@@ -209,8 +229,30 @@ namespace BIMinFormation.Core.Mapping
                         continue;
                     }
 
+                    // no user set with the name of a standard set the exporter writes on the entity (see ExportSetup.StandardSetWritten)
+                    var kept = specEntities;
+                    if (pset.Text.StartsWith("Pset_", StringComparison.Ordinal) && standardWritten(pset.Text))
+                    {
+                        string? predefined = specification.Applicability.Facets.OfType<EntityFacet>()
+                            .Select(e => (e.PredefinedType as SimpleValue)?.Text).FirstOrDefault(t => t != null);
+                        var blocked = specEntities.Where(e => catalog.PropertySetApplies(pset.Text, e, predefined)).ToList();
+                        if (blocked.Count > 0)
+                        {
+                            string reason = Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" escreve o conjunto padrão ") + pset.Text
+                                            + Tr.T(" nesta entidade e não gera a propriedade como o IDS pede; o plugin não cria um conjunto do usuário com o mesmo nome, ")
+                                            + Tr.T("que duplicaria o conjunto (fora da prática do openBIM)");
+                            foreach (string entity in blocked) sameName[entity + "\t" + pset.Text] = reason;
+                            warnings.Add(specification.Name + ": " + pset.Text + "." + name.Text + Tr.T(" não entra em ") + string.Join(", ", blocked)
+                                         + Tr.T(": o exportador do Revit ") + exporter.Year + Tr.T(" escreve o conjunto padrão ") + pset.Text
+                                         + Tr.T(" e um conjunto do usuário com o mesmo nome duplicaria o conjunto (fora da prática do openBIM). ")
+                                         + Tr.T("Peça à autoria do IDS a propriedade como o padrão a define, ou num conjunto próprio."));
+                            kept = specEntities.Except(blocked, StringComparer.OrdinalIgnoreCase).ToList();
+                            if (kept.Count == 0) continue;
+                        }
+                    }
+
                     var scope = profile.IsTypeProperty(pset.Text, name.Text) ? ParameterScope.Type : ParameterScope.Instance;
-                    requests.Add((specification.Name, specEntities, pset.Text, name.Text, origin.DataType.PropertyType, facet.DataType, scope));
+                    requests.Add((specification.Name, kept, pset.Text, name.Text, origin.DataType.PropertyType, facet.DataType, scope));
                 }
             }
 
@@ -385,7 +427,7 @@ namespace BIMinFormation.Core.Mapping
                 }
             }
 
-            return new ExportMapping(format, byEntity, entities, warnings.Distinct().ToList(), dominant, customPairs, clashes, components, catalog);
+            return new ExportMapping(format, byEntity, entities, warnings.Distinct().ToList(), dominant, customPairs, clashes, components, catalog, sameName);
         }
 
         /// <summary>

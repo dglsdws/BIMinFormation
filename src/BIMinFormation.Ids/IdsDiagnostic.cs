@@ -59,6 +59,8 @@ namespace BIMinFormation.Ids
         public const string StandardValueNotValid = "IDSW12";
         /// <summary>xs:totalDigits / xs:fractionDigits: outside the IDS 1.0 restrictions and not checked (as in IfcTester).</summary>
         public const string RestrictionNotChecked = "IDSW13";
+        /// <summary>^ or $ in xs:pattern: literal characters in XSD (and in IfcTester), not anchors.</summary>
+        public const string PatternAnchor = "IDSW14";
     }
 
     public sealed class IdsDiagnostic

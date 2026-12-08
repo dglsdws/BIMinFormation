@@ -94,6 +94,7 @@ namespace BIMinFormation.Ids
             {
                 string? version = root.Element(Ids + "info")?.Element(Ids + "version")?.Value;
                 bool older = !string.IsNullOrWhiteSpace(version) && version!.Trim().StartsWith("0.", StringComparison.Ordinal);
+                if (older) context.PriorVersion = version!.Trim();
                 context.Error(DiagnosticCodes.VersionNotRecognized, older
                     ? Tr.T("Arquivo IDS ") + version!.Trim() + Tr.T(", anterior à 1.0: tem outras regras (nome da propriedade, entidade em minúsculas…), ")
                       + Tr.T("e a auditoria da buildingSMART não o lê. O plugin lê como IDS 1.0; peça a versão 1.0 ao autor.")
@@ -136,7 +137,7 @@ namespace BIMinFormation.Ids
                 }
             }
 
-            var document = new IdsDocument(info, specifications, sourceName);
+            var document = new IdsDocument(info, specifications, sourceName, context.PriorVersion);
             var diagnostics = new List<IdsDiagnostic>(context.Diagnostics);
             diagnostics.AddRange(IdsAuditor.Audit(document));
             return new IdsReadResult(document, diagnostics);
@@ -310,7 +311,20 @@ namespace BIMinFormation.Ids
                 {
                     FacetCardinality cardinality = ReadCardinality(element, isRequirement, allowOptional: true, context);
                     IdsValue propertySet = RequiredValue(element, "propertySet", context);
-                    IdsValue baseName = RequiredValue(element, "baseName", context);
+                    IdsValue baseName;
+                    if (element.Element(Ids + "baseName") == null && element.Element(Ids + "name") != null)
+                    {
+                        // IDS 0.9 named the property in <name>; IDS 1.0 in <baseName>
+                        context.Error(DiagnosticCodes.MissingElement,
+                            Tr.T("<property> traz o nome da propriedade em <name>, como no IDS ") + (context.PriorVersion ?? "0.9")
+                            + Tr.T("; o IDS 1.0 pede <baseName>. Peça a versão 1.0 ao autor."), LineOf(element));
+                        baseName = new SimpleValue("", LineOf(element));
+                    }
+                    else
+                    {
+                        baseName = RequiredValue(element, "baseName", context);
+                    }
+
                     string? dataType = (string?)element.Attribute("dataType");
                     return new PropertyFacet(propertySet, baseName, OptionalValue(element, "value", context),
                         dataType?.Trim(), cardinality, instructions, uri, line);
@@ -487,6 +501,8 @@ namespace BIMinFormation.Ids
             public string? SourceName { get; }
 
             public string? CurrentSpecification { get; set; }
+
+            public string? PriorVersion { get; set; }
 
             public List<IdsDiagnostic> Diagnostics { get; } = new List<IdsDiagnostic>();
 

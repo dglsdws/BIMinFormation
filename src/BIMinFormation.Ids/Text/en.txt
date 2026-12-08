@@ -68,31 +68,35 @@ pelas fichas).	by the specifications).
 # src/BIMinFormation.Core/Mapping/ExportMapping.cs
  (subtipos) num grupo só, com um tipo por propriedade; fica 	 (subtypes) in a single group, with one type per property; it stays 
  e não vai passar.	 and will not pass.
+ e um conjunto do usuário com o mesmo nome duplicaria o conjunto (fora da prática do openBIM). 	 and a user set with the same name would duplicate the set (against openBIM practice). 
  em 	 in 
+ escreve o conjunto padrão 	 writes the standard set 
  ficha(s)); 	 specification(s)); 
+ nesta entidade e não gera a propriedade como o IDS pede; o plugin não cria um conjunto do usuário com o mesmo nome, 	 on this entity and does not generate the property as the IDS asks; the plugin does not create a user set with the same name, 
+ não entra em 	 is left out on 
  não entra no arquivo: 	 is not included in the file: 
  pede 	 requires 
 : a ficha não define a entidade; o conjunto vai para 	: the specification does not define the entity; the property set goes to 
 : no Revit 2027 o conjunto tem um tipo só por propriedade; fica 	: in Revit 2027 the property set has a single type per property; it stays 
+: o exportador do Revit 	: the Revit exporter 
 : o exportador do Revit aplica o conjunto de 	: the Revit exporter applies the property set of 
 : o exportador do Revit escreve um tipo só por propriedade e entidade; fica 	: the Revit exporter writes a single type per property and entity; it stays 
+Peça à autoria do IDS a propriedade como o padrão a define, ou num conjunto próprio.	Ask the IDS author for the property as the standard defines it, or in a set of its own.
 Revit 2023 a 2026 (um grupo por entidade)	Revit 2023 to 2026 (one group per entity)
 Revit 2027 (um grupo por conjunto)	Revit 2027 (one group per property set)
+o exportador do Revit 	the Revit exporter 
+que duplicaria o conjunto (fora da prática do openBIM)	which would duplicate the set (against openBIM practice)
 
 # src/BIMinFormation.Core/Mapping/ExportSetup.cs
  Exporte do Revit 2026 ou mais novo.	 Export from Revit 2026 or newer.
- escreve o conjunto padrão e o plugin um conjunto do usuário com o mesmo nome (	 exporter writes the standard set and the plugin a user set with the same name (
  exporta IFC 4.3 só na Vista 	 exports IFC 4.3 only in the 
  não entrega: 	 does not deliver: 
  não tem a opção 	 does not have the option 
-): o exportador do Revit 	): the Revit 
-, fora do padrão). O IFC fica com os dois; o IfcTester confere só um deles e pode reprovar essas propriedades, 	, not standard). The IFC gets both; IfcTester checks only one of them and may fail these properties, 
 As fichas pedem IFC 4.3 (IFC4X3_ADD2), que o Revit 	The specifications require IFC 4.3 (IFC4X3_ADD2), which Revit 
 As fichas pedem quantidades (Qto_), e o Revit 	The specifications require quantities (Qto_), and Revit 
 O exportador do Revit 	The Revit exporter 
 Transferência de Projeto IFC4x3).	Design Transfer View).
 de Referência, que não grava quantidades. Exporte do Revit 2026 ou mais novo (Vista de 	Reference View, which does not write quantities. Export from Revit 2026 or newer (IFC4x3 
-embora estejam no IFC. Juntar os dois exigiria desligar todos os conjuntos padrão e perder os valores que o exportador calcula.	although they are in the IFC. Joining them would mean turning off every standard set and losing the values the exporter calculates.
 esta versão não tem IFC 4.3.	this version has no IFC 4.3.
 o 4.3 experimental grava o cabeçalho IFC4X3 e não exporta quantidades.	the experimental 4.3 writes the IFC4X3 header and does not export quantities.
 
@@ -284,7 +288,6 @@ calculado pelo exportador (do uso estrutural do elemento)	calculated by the expo
 calculado pelo exportador (o nome do tipo)	calculated by the exporter (the type name)
 material do elemento no Revit	element material in Revit
 nome de conjunto ou propriedade por restrição: conferir à mão	property set or property name given by a restriction: check by hand
-o exportador do Revit 	the Revit exporter 
 o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe	the Revit exporter does not calculate weights: link it (e.g. calculated weight) or enter it
 parâmetro 	parameter 
 parâmetro ClassificationCode ([Sistema]Código:Descrição)	ClassificationCode parameter ([System]Code:Description)
@@ -302,7 +305,10 @@ só sai exportando do Revit 2027	it only gets to the IFC exporting from Revit 20
  (use 'true' ou 'false', em minúsculas)	 (use 'true' or 'false', in lowercase)
  A IfcTester lê '	 IfcTester reads '
  A IfcTester lê o texto vazio como falso: nela a ficha confere o valor falso, e o resultado difere do plugin.	 IfcTester reads the empty text as false: there the specification checks the value false, and the result differs from the plugin.
+ O IDS 	 IDS 
+ aceitava; o 1.0 não.	 accepted it; 1.0 does not.
  atende à restrição do nome	 meets the name restriction
+ como âncora, mas no xs:pattern o padrão já vale para o texto inteiro e ^ e $ são caracteres comuns: 	 as an anchor, but an xs:pattern always applies to the whole text and ^ and $ are ordinary characters: 
  não está entre as restrições do IDS 1.0 (lista, padrão, intervalo e tamanho)	 is not among the IDS 1.0 restrictions (enumeration, pattern, bounds and length)
  não é texto.	 is not text.
  é derivado e não pode ser verificado	 is derived and cannot be checked
@@ -317,6 +323,7 @@ só sai exportando do Revit 2027	it only gets to the IFC exporting from Revit 20
 ' não existe em 	' does not exist in 
 ' não reconhecido nesta versão do plugin.	' is not recognized by this version of the plugin.
 ' não tem tipo predefinido em 	' has no predefined type in 
+' usa 	' uses 
 ' usa o prefixo Pset_, reservado aos conjuntos padrão, mas não existe em 	' uses the Pset_ prefix, reserved for the standard sets, but does not exist in 
 ' usa o prefixo dos conjuntos padrão, mas não existe em 	' uses the prefix of the standard sets, but does not exist in 
 ) não tem valor simples: só dá para exigir que exista (	) has no simple value: it can only be required to exist (
@@ -337,6 +344,7 @@ Entidade com nome vazio.	Entity with an empty name.
 Especificação proibida (maxOccurs=0) não pode ter requirements.	A prohibited specification (maxOccurs=0) cannot have requirements.
 Nenhum atributo de 	No attribute of 
 O requisito de entidade não aceita a entidade do applicability (	The entity requirement does not accept the applicability entity (
+Pattern '	Pattern '
 Pattern inválido '	Invalid pattern '
 Valor '	Value '
 Valor de enumeração '	Enumeration value '
@@ -345,6 +353,7 @@ attribute com nome vazio: nenhum modelo atende (a auditoria da buildingSMART rec
 dataType '	dataType '
 maxOccurs menor que minOccurs.	maxOccurs less than minOccurs.
 minOccurs/maxOccurs fora das combinações do IDS 1.0 (1..unbounded, 0..unbounded, 0..0); 	minOccurs/maxOccurs outside the IDS 1.0 combinations (1..unbounded, 0..unbounded, 0..0); 
+o plugin e a IfcTester só aceitam um valor que contenha esses caracteres. Peça ao autor que os tire do padrão.	the plugin and IfcTester only accept a value that contains these characters. Ask the author to remove them from the pattern.
 property com propertySet ou baseName vazio: nenhum modelo atende.	property with an empty propertySet or baseName: no model meets it.
 property com valor e sem dataType: a comparação tipada fica indefinida.	property with a value and no dataType: the typed comparison is undefined.
 relation '	relation '
@@ -360,6 +369,8 @@ A ficha aparece em 	The specification appears in
 ' inválido para <	' is invalid for <
 ' não é um inteiro não negativo nem 'unbounded'.	' is not a non-negative integer nor 'unbounded'.
 , anterior à 1.0: tem outras regras (nome da propriedade, entidade em minúsculas…), 	, older than 1.0: it has other rules (property name, entity in lower case…), 
+; o IDS 1.0 pede <baseName>. Peça a versão 1.0 ao autor.	; IDS 1.0 asks for <baseName>. Ask the author for the 1.0 version.
+<property> traz o nome da propriedade em <name>, como no IDS 	<property> gives the property name in <name>, as in IDS 
 > sem <	> without <
 > sem <simpleValue> nem <xs:restriction>.	> without <simpleValue> or <xs:restriction>.
 Arquivo IDS 	IDS file 
@@ -530,8 +541,10 @@ ou ele será conferido por ela.	or it will be checked against it.
 , com as peças (longarinas) levando os parâmetros e o EOI da escada. Para o IFC atender às fichas, modele uma 	, with the parts (stringers) carrying the parameters and the EOI of the stair. For the IFC to meet the specifications, model one 
 Arquivo de PropertySets gerado pelo BIMinFormation 	PropertySets file generated by BIMinFormation 
 BIMinFormation: configuração de exportação IFC	BIMinFormation: IFC export setup
+O endereço do projeto (Informações do projeto) tem mais de uma linha: o exportador do Revit 2023 junta as 	The project address (Project Information) has more than one line: the Revit 2023 exporter joins the 
 escada e solto. Remova a classificação deles na Classificação.	stair and on its own. Remove their classification in the Classification.
 escada por pavimento.	stair per level.
+linhas sem separador no IFC ("Rua A, 100Centro"). Escreva o endereço numa linha só, separando as partes por vírgula.	lines without a separator in the IFC ("Rua A, 100Centro"). Write the address on a single line, separating the parts with commas.
 saem sem objeto de tipo (os guarda-corpos também)	come out without a type object (the railings too)
 saem sem tipo predefinido nem objeto de tipo (os guarda-corpos também)	come out without a predefined type or type object (the railings too)
 yyyy-MM-dd HH:mm	yyyy-MM-dd HH:mm

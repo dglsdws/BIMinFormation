@@ -600,6 +600,9 @@ namespace BIMinFormation.Revit.Services
                                             + origin.DataType.PropertyType;
                         }
 
+                        // the exporter writes the standard set of that name here: no user set with the same name (openBIM)
+                        if (mapped == null && other == null) cell.NotWritten = context.Mapping.SameNameReason(state.Entity, requirement.PropertySet!);
+
                         cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name));
                         if (cell.Link != null && !cell.Link.IsDerived && mapped?.ParameterGuid != null)
                         {

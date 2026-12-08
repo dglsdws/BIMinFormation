@@ -78,7 +78,7 @@ namespace BIMinFormation.Revit.Services
                 if (context.Mapping.Find(element.Entity, set.Text, name.Text, type) != null) return null;
                 var other = context.Mapping.Find(element.Entity, set.Text, name.Text);
                 return other == null
-                    ? null
+                    ? context.Mapping.SameNameReason(element.Entity, set.Text)
                     : Tr.T("conflito entre fichas: o exportador escreve ") + set.Text + "." + name.Text + Tr.T(" como ") + other.PropertyType
                       + Tr.T(" para ") + element.Entity + " (" + other.Specification + Tr.T("), e esta ficha pede ") + type;
             }

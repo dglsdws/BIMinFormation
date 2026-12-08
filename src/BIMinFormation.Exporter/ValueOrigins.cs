@@ -249,7 +249,8 @@ namespace BIMinFormation.Exporter
             // a Pset_ the exporter does not generate as the IDS asks (a Pset it does not know, a missing property, a type
             // different from the standard, a non-standard name) goes in a user set with the same name: checked in Revit 2023,
             // 2025, 2026 and 2027 that the name stays as it is (without the "e" prefix) and that a set with the same name as the
-            // exporter's comes out separately and is read together by IfcOpenShell/IfcTester.
+            // exporter's comes out separately and is read together by IfcOpenShell/IfcTester. The mapping leaves out the entities
+            // where the exporter writes the standard set (ExportSetup.StandardSetWritten): two sets of one name go against openBIM.
             string sameName = Tr.T("sai num conjunto do usuário com esse nome");
             if (isPset || isQto)
             {

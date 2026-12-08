@@ -139,11 +139,18 @@ namespace BIMinFormation.Ids
 
         public string? FilePath { get; }
 
-        public IdsDocument(IdsInfo info, IReadOnlyList<Specification> specifications, string? filePath)
+        /// <summary>
+        /// The IDS version an older file declares (e.g. <c>0.9.6</c>, BIM.permit exports); <c>null</c> for IDS 1.0 or an
+        /// undeclared version. The plugin reads it as IDS 1.0 and the audit says which rule changed.
+        /// </summary>
+        public string? PriorVersion { get; }
+
+        public IdsDocument(IdsInfo info, IReadOnlyList<Specification> specifications, string? filePath, string? priorVersion = null)
         {
             Info = info;
             Specifications = specifications;
             FilePath = filePath;
+            PriorVersion = priorVersion;
         }
     }
 }
