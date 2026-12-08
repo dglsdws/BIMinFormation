@@ -300,11 +300,20 @@ namespace BIMinFormation.Rules
         public IfcSchemaVersion Schema { get; }
         public IReadOnlyList<ElementState> Elements { get; }
 
-        public ModelState(IfcSchemaVersion schema, IReadOnlyList<ElementState> elements)
+        /// <param name="related">
+        /// Objects only reached through a relation (the IfcDistributionSystem of a Revit system): <see cref="Find"/> sees
+        /// them, the evaluation of the elements does not go through them.
+        /// </param>
+        public ModelState(IfcSchemaVersion schema, IReadOnlyList<ElementState> elements, IEnumerable<ElementState>? related = null)
         {
             Schema = schema;
             Elements = elements;
             _byId = new Dictionary<string, ElementState>(StringComparer.Ordinal);
+            foreach (var element in related ?? Array.Empty<ElementState>())
+            {
+                _byId[element.Id] = element;
+            }
+
             foreach (var element in elements)
             {
                 _byId[element.Id] = element;

@@ -281,6 +281,9 @@ namespace BIMinFormation.Core.Prevalidation
         {
             SimpleValue simple => simple.Text.Length == 0 ? Tr.T("(sem nome)") : simple.Text,
             null => "",
+            // the accepted values (IFCBUILDINGSTOREY / IFCBUILDING / IFCSITE), not a generic word (feedback of 08/12/2026)
+            RestrictionValue restriction when restriction.ClosedList() is { Count: > 0 } list => string.Join(" / ", list),
+            RestrictionValue { Patterns.Count: > 0 } restriction => "/" + string.Join("|", restriction.Patterns) + "/",
             _ => Tr.T("(restrição)"),
         };
 

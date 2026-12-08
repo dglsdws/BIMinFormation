@@ -75,6 +75,13 @@ namespace BIMinFormation.Revit.Adapter
         {
             [-2000920] = "LANDING", // stair landing (IfcSlab)
             [-2000123] = "STRINGER", // stair support (IfcMember)
+            // curtain wall parts (MeasureSuite.SystemsAndContainment, 2023 to 2027): IfcPlate.CURTAIN_PANEL and
+            // IfcMember.MULLION, aggregated by the IfcCurtainWall (feedback of 08/12/2026)
+            [(long)BuiltInCategory.OST_CurtainWallPanels] = "CURTAIN_PANEL",
+            [(long)BuiltInCategory.OST_CurtainWallMullions] = "MULLION",
+            // cable tray and conduit (same measurement): the exporter writes the predefined type
+            [(long)BuiltInCategory.OST_CableTray] = "CABLETRAYSEGMENT",
+            [(long)BuiltInCategory.OST_Conduit] = "CONDUITSEGMENT",
         };
 
         /// <summary>
@@ -160,6 +167,9 @@ namespace BIMinFormation.Revit.Adapter
 
         /// <summary>Suffix of the state id of <c>IfcSite</c> when it is read from Project Information.</summary>
         public const string SiteSuffix = "#IfcSite";
+
+        /// <summary>Suffix of the state id of the <c>IfcDistributionSystem</c> of a Revit system (reached only by relation).</summary>
+        public const string SystemSuffix = "#IfcDistributionSystem";
 
         /// <summary>Project-level entities: one per IFC file, linked to the IFC by entity (their GlobalId is not an element's).</summary>
         public static readonly IReadOnlyCollection<string> ProjectLevelEntities = new[] { "IFCPROJECT", "IFCBUILDING", "IFCSITE" };
@@ -415,6 +425,9 @@ namespace BIMinFormation.Revit.Adapter
         /// <summary>Types already read in this read: type parameters are read once, not once per instance.</summary>
         private sealed class Session
         {
+            /// <summary>Building storeys by elevation, read once per reading.</summary>
+            public List<Level>? Stories { get; set; }
+
             public Dictionary<long, (ParameterIndex Index, Dictionary<string, Dictionary<string, PropertyState>> Sets)> Types { get; } =
                 new Dictionary<long, (ParameterIndex, Dictionary<string, Dictionary<string, PropertyState>>)>();
         }
@@ -436,7 +449,9 @@ namespace BIMinFormation.Revit.Adapter
         public ModelState Read(Document document, IfcSchemaVersion schema)
         {
             var session = new Session();
-            return new ModelState(schema, ModelElements(document).Select(e => Read(e, session)).ToList());
+            // as ModelCache.Read: the storeys too (the container of the elements), the systems only by relation
+            var model = ModelElements(document);
+            return new ModelState(schema, model.Concat(Storeys(document, model)).Select(e => Read(e, session)).ToList(), ReadSystems(document));
         }
 
         public ElementState Read(Element element) => Read(element, new Session());
@@ -561,10 +576,16 @@ namespace BIMinFormation.Revit.Adapter
                 }
             }
 
-            // storey: the exporter gives the IfcBuildingStorey the level name (no IfcName override)
-            if (element is Level && !attributes.ContainsKey("Name"))
+            // without the IfcName/IfcTag override the exporter still writes Name (and Tag on elements): read as the IFC has it
+            if (!plainRun && entityOverride == null)
             {
-                attributes["Name"] = StateValue.Of(element.Name);
+                foreach (string attribute in new[] { "Name", "Tag" })
+                {
+                    if (!attributes.ContainsKey(attribute) && ExporterAttribute(element, attribute) is { } value)
+                    {
+                        attributes[attribute] = StateValue.Of(value);
+                    }
+                }
             }
 
             return new ElementState(
@@ -575,8 +596,145 @@ namespace BIMinFormation.Revit.Adapter
                 attributes: attributes,
                 propertySets: plainRun ? new List<PropertySetState>()
                     : PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
-                classifications: Classifications(own, typeIndex));
+                classifications: Classifications(own, typeIndex),
+                relations: entityOverride != null ? null : Relations(element, session));
         }
+
+        /// <summary>
+        /// Name and Tag the exporter writes without the IfcName/IfcTag parameters, measured in the IFC of Revit 2023 to 2027
+        /// (feedback of 08/12/2026: a specification asking for Name left a pending cell the exporter fills): an element
+        /// "Family:Type:Id" with the Id in Tag; a storey the level name; a room or MEP space its number (no Tag).
+        /// <c>null</c> when it is not known.
+        /// </summary>
+        public static string? ExporterAttribute(Element element, string attribute)
+        {
+            if (element is ProjectInfo) return null;
+            if (element is Level) return attribute == "Name" ? element.Name : null;
+            if (element is Autodesk.Revit.DB.Architecture.Room || element is Autodesk.Revit.DB.Mechanical.Space)
+            {
+                return attribute == "Name" ? ((SpatialElement)element).Number : null;
+            }
+
+            if (element is SpatialElement) return null; // areas: not measured
+            if (!(element.Document.GetElement(element.GetTypeId()) is ElementType type)) return null;
+            string id = element.Id.IdValue().ToString();
+            return attribute == "Name" ? type.FamilyName + ":" + type.Name + ":" + id
+                : attribute == "Tag" ? id
+                : null;
+        }
+
+        /// <summary>
+        /// The relations the exporter writes for the element, measured in Revit 2023 to 2027 (MeasureSuite.SystemsAndContainment;
+        /// feedback of 08/12/2026: specifications with "part of" never applied in Revit). A model element is contained in the
+        /// storey of its level (or the closest storey below a level that is not one); a room or area is aggregated by that
+        /// storey; a curtain panel or mullion is aggregated by its curtain wall; a pipe, duct or fitting is assigned to the
+        /// IfcDistributionSystem of its Revit system. A storey is aggregated by the building.
+        /// </summary>
+        private static ElementRelations? Relations(Element element, Session session)
+        {
+            var document = element.Document;
+            if (element is Level)
+            {
+                return document.ProjectInformation == null ? null : new ElementRelations(aggregate: document.ProjectInformation.Id.IdValue().ToString());
+            }
+
+            session.Stories ??= StoryLevels(document);
+            string? storey = StoreyOf(document, element.LevelId, session.Stories)?.Id.IdValue().ToString();
+            long category = element.Category?.Id.IdValue() ?? 0;
+            if (element is SpatialElement) return new ElementRelations(aggregate: storey);
+            if ((category == (long)BuiltInCategory.OST_CurtainWallPanels || category == (long)BuiltInCategory.OST_CurtainWallMullions)
+                && element is FamilyInstance { Host: { } host })
+            {
+                return new ElementRelations(aggregate: host.Id.IdValue().ToString(), groups: Systems(element));
+            }
+
+            var groups = Systems(element);
+            return storey == null && groups.Count == 0 ? null : new ElementRelations(container: storey, groups: groups);
+        }
+
+        /// <summary>The systems the element belongs to (not the electrical circuits, not measured), as state ids.</summary>
+        private static IReadOnlyList<string> Systems(Element element)
+        {
+            var systems = new List<MEPSystem>();
+            try
+            {
+                if (element is MEPCurve curve)
+                {
+                    if (curve.MEPSystem != null) systems.Add(curve.MEPSystem);
+                }
+                else if (element is FamilyInstance { MEPModel: { ConnectorManager: { } manager } })
+                {
+                    foreach (Connector connector in manager.Connectors)
+                    {
+                        if (connector.MEPSystem != null) systems.Add(connector.MEPSystem);
+                    }
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                // a connector without a domain: no system
+            }
+
+            return systems.Where(s => !(s is Autodesk.Revit.DB.Electrical.ElectricalSystem))
+                .Select(s => s.Id.IdValue().ToString() + SystemSuffix).Distinct().ToList();
+        }
+
+        private static List<Level> StoryLevels(Document document) =>
+            new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>()
+                .Where(l => l.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() != 0)
+                .OrderBy(l => l.Elevation).ToList();
+
+        /// <summary>
+        /// The storey the exporter places an element of this level in: the level itself when it is a building storey;
+        /// otherwise the closest storey below (a wall on a reference level at 6 m went to "Nível 2", measured in 2023 to 2027),
+        /// or the lowest one.
+        /// </summary>
+        private static Level? StoreyOf(Document document, ElementId levelId, IReadOnlyList<Level> stories)
+        {
+            if (levelId == ElementId.InvalidElementId || !(document.GetElement(levelId) is Level level)) return null;
+            if (level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() != 0) return level;
+            return stories.LastOrDefault(s => s.Elevation <= level.Elevation + 1e-6) ?? stories.FirstOrDefault();
+        }
+
+        /// <summary>
+        /// The IfcDistributionSystem of each Revit piping and duct system (IfcSystem in IFC2X3), with the predefined type the
+        /// exporter gives its classification (measured in Revit 2023 to 2027, the same in all; a classification without one
+        /// goes out USERDEFINED with the system type name). Only reached by relation: they are not elements of the plugin.
+        /// </summary>
+        public List<ElementState> ReadSystems(Document document)
+        {
+            var states = new List<ElementState>();
+            bool ifc2x3 = _schema?.Version == IfcSchemaVersion.Ifc2X3;
+            foreach (var system in new FilteredElementCollector(document).OfClass(typeof(MEPSystem)).Cast<MEPSystem>())
+            {
+                if (system is Autodesk.Revit.DB.Electrical.ElectricalSystem) continue;
+                var type = document.GetElement(system.GetTypeId()) as MEPSystemType;
+                string? predefined = type == null ? null : SystemPredefined.TryGetValue(type.SystemClassification, out string? known) ? known : null;
+                bool userDefined = predefined == null && type != null;
+                states.Add(new ElementState(system.Id.IdValue().ToString() + SystemSuffix, ifc2x3 ? "IFCSYSTEM" : "IFCDISTRIBUTIONSYSTEM",
+                    predefinedType: ifc2x3 ? null : predefined ?? type?.Name, isUserDefined: !ifc2x3 && userDefined,
+                    attributes: new Dictionary<string, StateValue>(StringComparer.Ordinal) { ["Name"] = StateValue.Of(system.Name) }));
+            }
+
+            return states;
+        }
+
+        /// <summary>Predefined type of the IfcDistributionSystem by Revit system classification (measured in 2023 to 2027).</summary>
+        private static readonly Dictionary<MEPSystemClassification, string> SystemPredefined = new Dictionary<MEPSystemClassification, string>
+        {
+            [MEPSystemClassification.SupplyHydronic] = "HEATING",
+            [MEPSystemClassification.ReturnHydronic] = "HEATING",
+            [MEPSystemClassification.Sanitary] = "SEWAGE",
+            [MEPSystemClassification.DomesticHotWater] = "DOMESTICHOTWATER",
+            [MEPSystemClassification.DomesticColdWater] = "DOMESTICCOLDWATER",
+            [MEPSystemClassification.FireProtectWet] = "FIREPROTECTION",
+            [MEPSystemClassification.FireProtectDry] = "FIREPROTECTION",
+            [MEPSystemClassification.FireProtectPreaction] = "FIREPROTECTION",
+            [MEPSystemClassification.Vent] = "VENT",
+            [MEPSystemClassification.SupplyAir] = "VENTILATION",
+            [MEPSystemClassification.ReturnAir] = "VENTILATION",
+            [MEPSystemClassification.ExhaustAir] = "EXHAUST",
+        };
 
         /// <summary>
         /// Levels the exporter writes as IfcBuildingStorey: marked as building storey and with some model element (the 2023
@@ -585,11 +743,11 @@ namespace BIMinFormation.Revit.Adapter
         /// </summary>
         public static IList<Element> Storeys(Document document, IEnumerable<Element> modelElements)
         {
-            var used = new HashSet<long>(modelElements.Select(e => e.LevelId.IdValue()));
-            return new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>()
-                .Where(l => used.Contains(l.Id.IdValue()) && l.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() != 0)
-                .Cast<Element>()
-                .ToList();
+            // an element on a level that is not a storey goes to the storey below (see StoreyOf)
+            var stories = StoryLevels(document);
+            var used = new HashSet<long>(modelElements.Select(e => e.LevelId).Distinct()
+                .Select(l => StoreyOf(document, l, stories)?.Id.IdValue() ?? -1));
+            return stories.Where(l => used.Contains(l.Id.IdValue())).Cast<Element>().ToList();
         }
 
         /// <summary>Effective entity: instance &gt; type &gt; category. <c>IfcWall.SOLIDWALL</c> becomes just <c>IfcWall</c>.</summary>

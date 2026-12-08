@@ -117,7 +117,12 @@ namespace BIMinFormation.Ids
 
             private void CheckEntityInSchemas(EntityFacet facet)
             {
-                foreach (string name in Names(facet.Name).Where(n => n.Length > 0))
+                var names = Names(facet.Name).Where(n => n.Length > 0).ToList();
+                // a list with an entity of each declared version (IFCELECTRICDISTRIBUTIONBOARD for IFC4 and
+                // IFCDISTRIBUTIONBOARD for IFC4X3_ADD2) is how a file serves both: no warning for the one missing in a
+                // version (feedback of 08/12/2026)
+                bool everyVersionCovered = names.Count > 1 && _schemas.All(s => names.Any(n => Exists(s, n)));
+                foreach (string name in names)
                 {
                     var found = _schemas.Where(s => Exists(s, name)).ToList();
                     if (found.Count == 0)
@@ -127,7 +132,7 @@ namespace BIMinFormation.Ids
                         continue;
                     }
 
-                    if (found.Count < _schemas.Count)
+                    if (found.Count < _schemas.Count && !everyVersionCovered)
                     {
                         Warning(DiagnosticCodes.EntityNotInAllVersions,
                             Tr.T("Entidade '") + name + Tr.T("' não existe em ") + Versions(_schemas.Except(found)) + ".", facet.Line);

@@ -110,6 +110,22 @@ namespace BIMinFormation.Revit.Services
         public string? CalculatedBy { get; set; }
 
         /// <summary>
+        /// Name or Tag the exporter writes when the IfcName/IfcTag parameter is empty ("Family:Type:Id"); the cell is
+        /// automatic when it meets what the specification asks.
+        /// </summary>
+        public string? ExporterWrites { get; set; }
+
+        /// <summary>
+        /// The exporter's Name or Tag meets the specification: the cell is locked like a quantity the exporter calculates
+        /// (feedback of 08/12/2026); a double click unlocks it to give another value (IfcName/IfcTag).
+        /// </summary>
+        public bool LockedAttribute => ExporterWrites != null && !Unlocked && Typed == null && (ModelValue == null || ModelValue.IsEmpty)
+                                       && Requirement.Cardinality != FacetCardinality.Prohibited && ExporterFits;
+
+        private bool ExporterFits =>
+            FillCell.Evaluate(Requirement, Origin.Origin, StateValue.Of(ExporterWrites!), null, DataType, Choices, Positive).Status == CellStatus.Ok;
+
+        /// <summary>
         /// The element is in a model group and the parameter cannot vary by group instance (length, angle, number, integer,
         /// yes/no): Revit only changes it in Edit Group. The reason; <c>null</c> = writable.
         /// </summary>
@@ -145,7 +161,7 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public bool Derived => Link != null && (Link.IsDerived || CopyFrom != null);
 
-        public bool IsWritable => Conflict == null && NotWritten == null && GroupLocked == null && Parameter != null && !Linked
+        public bool IsWritable => Conflict == null && NotWritten == null && GroupLocked == null && Parameter != null && !Linked && !LockedAttribute
             && (Origin.Origin == ValueOrigin.CustomParameter || Origin.Origin == ValueOrigin.StandardParameter
                 || Origin.Origin == ValueOrigin.AttributeOverride || Origin.Origin == ValueOrigin.ClassificationCode && CodeInFill
                 || Origin.Origin == ValueOrigin.ExporterQuantity && QuantityValuesAccepted
@@ -161,6 +177,12 @@ namespace BIMinFormation.Revit.Services
                 ? (Requirement.Values.Count == 0
                     ? new CellResult(CellStatus.Automatic, CalculatedBy)
                     : new CellResult(CellStatus.Manual, CalculatedBy + Tr.T("; confira o valor no IFC")))
+                // Name and Tag: the exporter always writes one; pending only when it does not meet the specification
+                : ExporterWrites != null && Typed == null && (ModelValue == null || ModelValue.IsEmpty)
+                  && Requirement.Cardinality != FacetCardinality.Prohibited
+                ? (ExporterFits
+                    ? new CellResult(CellStatus.Automatic, Tr.T("o exportador escreve: ") + ExporterWrites)
+                    : new CellResult(CellStatus.Pending, Tr.T("o exportador escreve ") + ExporterWrites + Tr.T(", fora do que a ficha pede: informe o valor")))
                 : GroupLocked != null && Conflict == null && !Linked && (ModelValue == null || ModelValue.IsEmpty)
                 ? new CellResult(Requirement.Cardinality == FacetCardinality.Optional ? CellStatus.Optional : CellStatus.Pending, GroupLocked)
                 : GroupLocked != null && Conflict == null && !Linked
@@ -309,7 +331,7 @@ namespace BIMinFormation.Revit.Services
         public bool IsBoolean => IfcDataTypes.Classify(DataType) == IfcValueKind.Boolean;
 
         /// <summary>Typed value, or the model value; a cell linked to Revit always shows the linked value.</summary>
-        public string ValueText => (Linked ? null : Typed) ?? (ModelValue == null || ModelValue.IsEmpty ? ExporterValue ?? "" : ModelValue.ToString());
+        public string ValueText => (Linked ? null : Typed) ?? (ModelValue == null || ModelValue.IsEmpty ? ExporterValue ?? ExporterWrites ?? "" : ModelValue.ToString());
 
         public bool ToWrite()
         {
@@ -660,6 +682,14 @@ namespace BIMinFormation.Revit.Services
                 else if (requirement.Name != null && ValueOrigins.AttributeOverrides.TryGetValue(requirement.Name, out var overrideName))
                 {
                     state.Attributes.TryGetValue(requirement.Name, out var attribute);
+                    // the value the exporter writes by itself is not a value of the parameter
+                    string? byExporter = ModelReader.ExporterAttribute(element, requirement.Name);
+                    if (byExporter != null && (attribute == null || attribute.IsEmpty || attribute.ToString() == byExporter))
+                    {
+                        cell.ExporterWrites = byExporter;
+                        attribute = null;
+                    }
+
                     cell.ModelValue = attribute;
                     cell.Parameter = overrideName;
                 }

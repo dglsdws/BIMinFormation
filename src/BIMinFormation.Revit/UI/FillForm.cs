@@ -309,7 +309,25 @@ namespace BIMinFormation.Revit.UI
         /// </summary>
         private void Unlock(int rowIndex)
         {
-            if (!(_cells.Rows[rowIndex].Tag is List<FillCellModel> group) || !group.All(c => c.LockedQuantity)) return;
+            if (!(_cells.Rows[rowIndex].Tag is List<FillCellModel> group)) return;
+            if (group.All(c => c.LockedAttribute))
+            {
+                // Name/Tag the exporter writes: another value goes in IfcName/IfcTag, which can be emptied again
+                string text = group[0].Label + "\n\n" + Tr.T("O exportador já escreve este valor (") + group[0].ValueText
+                              + Tr.T("). Informar outro valor substitui o do exportador. Informar mesmo assim?");
+                if (MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                foreach (var cell in group) cell.Unlocked = true;
+                FillCells(keepPosition: true);
+                if (rowIndex < _cells.Rows.Count)
+                {
+                    _cells.CurrentCell = _cells.Rows[rowIndex].Cells[ValueColumn];
+                    _cells.BeginEdit(true);
+                }
+
+                return;
+            }
+
+            if (!group.All(c => c.LockedQuantity)) return;
             if (!group[0].QuantityValuesAccepted)
             {
                 MessageBox.Show(this, group[0].Label + "\n\n" + Tr.T("Nesta versão do Revit o exportador não leva ao IFC uma quantidade informada ")
@@ -537,7 +555,7 @@ namespace BIMinFormation.Revit.UI
                 (set, row) => { set.IntersectWith(row.Cells.Select(c => c.Key)); return set; });
             bool hide = Context.Profile.HideWhenNoValue;
             // the classification code always shows (read-only, chosen in the Classification): the user looks for it here
-            bool Shown(FillCellModel c) => !hide || c.IsWritable || c.Linked || c.LockedQuantity || c.GroupLocked != null
+            bool Shown(FillCellModel c) => !hide || c.IsWritable || c.Linked || c.LockedQuantity || c.LockedAttribute || c.GroupLocked != null
                                            || c.Requirement.Kind == FacetKind.Classification;
             var hidden = rows[0].Cells.Where(c => keys.Contains(c.Key) && !Shown(c)).ToList();
             // short in the footer (fixed height); the full list in its tooltip
@@ -655,6 +673,7 @@ namespace BIMinFormation.Revit.UI
             else if (cell.LockedQuantity) lines.Add(cell.QuantityValuesAccepted
                 ? Tr.T("Calculada pelo exportador na exportação. Duplo clique no valor para informar um (substitui o cálculo).")
                 : Tr.T("Calculada pelo exportador na exportação (valor informado só sai exportando do Revit 2027)."));
+            else if (cell.LockedAttribute) lines.Add(Tr.T("Escrito pelo exportador na exportação. Duplo clique no valor para informar outro."));
             else if (cell.Derived) lines.Add(Tr.T("Calculado pelo plugin (material do elemento) e regravado a cada Aplicar e Exportar."));
             if (cell.Parameter != null && !cell.Linked) lines.Add(Tr.T("Parâmetro: ") + cell.Parameter + (cell.OnType ? Tr.T(" (no tipo)") : ""));
             if (cell.Origin.Detail != null) lines.Add(cell.Origin.Detail);

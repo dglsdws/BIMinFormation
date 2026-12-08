@@ -115,7 +115,7 @@ namespace BIMinFormation.Revit.Adapter
 
             // project, building and site from Project Information: few, read every time
             return new ModelState(context.Schema, elements.Select(e => entry.States[e.Id.IdValue()])
-                .Concat(context.Reader.ReadProjectLevel(document)).ToList());
+                .Concat(context.Reader.ReadProjectLevel(document)).ToList(), context.Reader.ReadSystems(document));
         }
     }
 }

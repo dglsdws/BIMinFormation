@@ -22,7 +22,9 @@ namespace BIMinFormation.Revit.UI
     {
         private readonly ExporterCatalog _exporter;
         private readonly TextBox _folder = new TextBox { Dock = DockStyle.Fill };
-        private readonly CheckedListBox _files = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
+        // the .ids files by subfolder: checking a folder (a discipline of a large library) checks its files (feedback of
+        // 08/12/2026: a house checked against bridges and ports)
+        private readonly TreeView _files = new TreeView { Dock = DockStyle.Fill, CheckBoxes = true, HideSelection = false };
         private readonly ComboBox _schema = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(200) };
         private readonly TextBox _parameters = new TextBox { Dock = DockStyle.Fill };
         private readonly CheckBox _mapAll = new CheckBox
@@ -138,10 +140,15 @@ namespace BIMinFormation.Revit.UI
             CancelButton = close;
 
             _folder.Leave += (s, e) => LoadFiles();
-            _files.ItemCheck += (s, e) =>
+            _files.AfterCheck += (s, e) =>
             {
-                // the new state only holds after the event; before the window exists there is no message queue
-                if (_loading) return;
+                if (_loading || e.Action == TreeViewAction.Unknown || e.Node == null) return; // set by the code, not by the user
+                _loading = true;
+                SetChecked(e.Node.Nodes, e.Node.Checked);
+                for (var parent = e.Node.Parent; parent != null; parent = parent.Parent) Count(parent);
+                Count(e.Node);
+                _loading = false;
+                // before the window exists there is no message queue
                 if (IsHandleCreated) BeginInvoke(new Action(Evaluate));
             };
             _schema.SelectedIndexChanged += (s, e) => Evaluate();
@@ -165,7 +172,8 @@ namespace BIMinFormation.Revit.UI
         private void LoadFiles()
         {
             _loading = true;
-            _files.Items.Clear();
+            _files.BeginUpdate();
+            _files.Nodes.Clear();
             string folder = _folder.Text.Trim();
             if (Directory.Exists(folder))
             {
@@ -173,17 +181,67 @@ namespace BIMinFormation.Revit.UI
                 foreach (string file in Directory.EnumerateFiles(folder, "*.ids", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
                 {
                     string relative = file.Substring(folder.TrimEnd('\\').Length + 1);
-                    _files.Items.Add(relative, active.Count == 0 || active.Contains(relative));
+                    string[] parts = relative.Split('\\');
+                    var nodes = _files.Nodes;
+                    for (int i = 0; i < parts.Length - 1; i++)
+                    {
+                        string name = parts[i];
+                        var sub = nodes.Cast<TreeNode>().FirstOrDefault(n => n.Tag is FolderTag t && t.Name == name)
+                                  ?? nodes[nodes.Add(new TreeNode(name) { Tag = new FolderTag(name) })];
+                        nodes = sub.Nodes;
+                    }
+
+                    nodes.Add(new TreeNode(parts[parts.Length - 1]) { Tag = relative, Checked = active.Count == 0 || active.Contains(relative) });
                 }
+
+                foreach (TreeNode node in _files.Nodes) Count(node);
+                // a single top folder opens: its disciplines show, their files stay folded
+                if (_files.Nodes.Count == 1) _files.Nodes[0].Expand();
             }
 
+            _files.EndUpdate();
             _loading = false;
             Evaluate();
         }
 
+        /// <summary>A subfolder of the tree (its tag; the file nodes carry the relative path).</summary>
+        private sealed class FolderTag
+        {
+            public string Name { get; }
+
+            public FolderTag(string name) => Name = name;
+        }
+
+        private static IEnumerable<TreeNode> Files(TreeNodeCollection nodes) =>
+            nodes.Cast<TreeNode>().SelectMany(n => n.Tag is string ? new[] { n } : Files(n.Nodes));
+
+        private static void SetChecked(TreeNodeCollection nodes, bool value)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                node.Checked = value;
+                SetChecked(node.Nodes, value);
+            }
+        }
+
+        /// <summary>A folder is checked when all its files are, and says how many are ("Arquitetura (3 de 12)").</summary>
+        private static void Count(TreeNode node)
+        {
+            if (!(node.Tag is FolderTag folder)) return;
+            foreach (TreeNode child in node.Nodes) Count(child);
+            var files = Files(node.Nodes).ToList();
+            int on = files.Count(f => f.Checked);
+            node.Checked = on == files.Count;
+            node.Text = folder.Name + " (" + (on == files.Count ? files.Count.ToString() : on + Tr.T(" de ") + files.Count) + ")";
+        }
+
         private void CheckAll(bool value)
         {
-            for (int i = 0; i < _files.Items.Count; i++) _files.SetItemChecked(i, value);
+            _loading = true;
+            SetChecked(_files.Nodes, value);
+            foreach (TreeNode node in _files.Nodes) Count(node);
+            _loading = false;
+            Evaluate();
         }
 
         /// <summary>Copies the screen to the profile (all checked = empty list = every file in the folder).</summary>
@@ -191,8 +249,9 @@ namespace BIMinFormation.Revit.UI
         {
             var profile = ProjectProfile.FromJson(Profile.ToJson());
             profile.IdsFolder = _folder.Text.Trim().Length == 0 ? null : _folder.Text.Trim();
-            var checkedFiles = _files.CheckedItems.Cast<string>().ToList();
-            profile.IdsFiles = checkedFiles.Count == _files.Items.Count ? new List<string>() : checkedFiles;
+            var files = Files(_files.Nodes).ToList();
+            var checkedFiles = files.Where(n => n.Checked).Select(n => n.Tag).OfType<string>().ToList();
+            profile.IdsFiles = checkedFiles.Count == files.Count ? new List<string>() : checkedFiles;
             profile.TargetSchema = _schema.SelectedIndex <= 0 ? null : _schema.SelectedItem as string;
             profile.ParametersFile = _parameters.Text.Trim().Length == 0 ? null : _parameters.Text.Trim();
             profile.HideWhenNoValue = _hide.Checked;
@@ -297,7 +356,8 @@ namespace BIMinFormation.Revit.UI
         private void Save()
         {
             // nothing checked would be saved as an empty list, which means "every file in the folder"
-            if (_files.Items.Count > 0 && _files.CheckedItems.Count == 0)
+            var all = Files(_files.Nodes).ToList();
+            if (all.Count > 0 && all.All(n => !n.Checked))
             {
                 MessageBox.Show(this, Tr.T("Marque pelo menos um arquivo .ids."), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;

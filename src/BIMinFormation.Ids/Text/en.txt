@@ -218,12 +218,16 @@ vazio no modelo; o exportador pode calcular	empty in the model; the exporter may
  (troque em Configurações).	 (change it in Settings).
  arquivo(s), 	 file(s), 
  aviso(s)	 warning(s)
+ de 	 of 
  e 	 and 
+ e mais 	 and 
  erro(s)	 error(s)
  erro(s) nos .ids: as fichas afetadas podem não ser verificáveis.	 error(s) in the .ids files: the affected specifications may not be verifiable.
  exporta IFC 4.3 só na Vista de Referência, que não grava quantidades 	 exports IFC 4.3 only in the Reference View, which does not write quantities 
  ficha(s)	 specification(s)
+ fichas; não aceita	 specifications; not accepted by
  não está entre os declarados nos .ids.	 is not among those declared in the .ids files.
+ vale para 	 is accepted by 
 (Qto_). O plugin ajuda a preencher e a pré-validar, mas o IFC entregável precisa do Revit 2026 ou 	(Qto_). The plugin helps to fill in and pre-validate, but the deliverable IFC requires Revit 2026 or 
 ) não exporta 	) does not export 
 ) só tem o IFC 4.3 	) only has the 
@@ -244,6 +248,7 @@ Versões IFC misturadas nos arquivos: 	Mixed IFC versions in the files:
 a preencher e a pré-validar, mas o IFC entregável precisa do Revit 2026 ou mais novo.	to fill in and pre-validate, but the deliverable IFC requires Revit 2026 or newer.
 entregável precisa de uma versão do Revit que exporte esse esquema.	deliverable IFC requires a Revit version that exports this schema.
 experimental: grava o cabeçalho IFC4X3 (não IFC4X3_ADD2) e não exporta quantidades. O plugin ajuda 	experimental IFC 4.3: it writes the IFC4X3 header (not IFC4X3_ADD2) and does not export quantities. The plugin helps 
+m: 	: 
 mais novo (Vista de Transferência de Projeto IFC4x3).	newer (IFC4x3 Design Transfer View).
 
 # src/BIMinFormation.Core/Profile/ProjectProfile.cs
@@ -560,6 +565,7 @@ yyyy-MM-dd HH:mm	yyyy-MM-dd HH:mm
  para 	 for 
 (vale para todas as cópias)	(applies to every copy)
 ), e esta ficha pede 	), and this specification requires 
+, fora do que a ficha pede: informe o valor	, outside what the specification asks: enter the value
 : o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não 	: Revit does not let a length, angle, number, integer or yes/no parameter 
 : o exportador não calculou esta quantidade para ele, e o Revit não deixa 	: the exporter did not calculate this quantity for it, and Revit does not let 
 BIMinFormation: Preencher Parâmetros	BIMinFormation: Fill In Parameters
@@ -593,6 +599,7 @@ não exportável	not exportable
 não gravável: 	not writable: 
 não saiu no IFC da última conferência: vincule ou informe	missing in the IFC of the last check: link it or enter it
 o exportador escreve 	the exporter writes 
+o exportador escreve: 	the exporter writes: 
 o exportador não escreve 	the exporter does not write 
 o parâmetro do Revit aceita só número inteiro	the Revit parameter only accepts integers
 parâmetro padrão não instalado: 	standard parameter not installed: 
@@ -711,7 +718,6 @@ padrão 	pattern
 qualquer código	any code
 
 # src/BIMinFormation.Revit/UI/ConformityPane.cs
- de 	 of 
  · a conferir 	 · to check 
  · falham 	 · fail 
  · identidade sem ficha 	 · identity without specification 
@@ -759,6 +765,7 @@ nenhuma ficha vale só por esta entidade	no specification applies by this entity
 (sem material)	(no material)
 (só o Revit 2027): ela fica com o cálculo do exportador.	(only Revit 2027): it stays with the exporter calculation.
 (todas)	(all)
+). Informar outro valor substitui o do exportador. Informar mesmo assim?	). Entering another value replaces the exporter's. Enter one anyway?
 . Confira e clique em Aplicar.	. Check and click Apply.
 . Os valores são gravados ao Aplicar.	. The values are written on Apply.
 . Selecione os elementos e cole (Ctrl+V).	. Select the elements and paste (Ctrl+V).
@@ -777,6 +784,7 @@ Copiar valores	Copy values
 Desagrupar os grupos de modelo	Ungroup the model groups
 Desagrupar...	Ungroup...
 Digite no SI (como o IDS) ou com a unidade: 	Type it in SI (as the IDS) or with the unit: 
+Escrito pelo exportador na exportação. Duplo clique no valor para informar outro.	Written by the exporter on export. Double-click the value to enter another.
 Ficha:	Specification:
 Fichas atualizadas pelo valor digitado (ainda não gravado): 	Specifications updated by the typed value (not written yet): 
 Informações do projeto...	Project Information...
@@ -787,6 +795,7 @@ Nesta versão do Revit o exportador não leva ao IFC uma quantidade informada 	I
 No modelo: 	In the model: 
 O Revit só deixa mudar comprimento, número ou sim/não de um elemento de grupo em Editar grupo, que o 	Revit only lets a grouped element's length, number or yes/no change in Edit Group, which the 
 O exportador calcula esta quantidade na exportação. Informar um valor substitui o cálculo em todo IFC 	The exporter calculates this quantity when exporting. Entering a value replaces the calculation in every IFC 
+O exportador já escreve este valor (	The exporter already writes this value (
 Os grupos dos elementos selecionados	The groups of the selected elements
 PENDÊNCIAS	PENDING
 PROPRIEDADE	PROPERTY

@@ -94,6 +94,7 @@ namespace BIMinFormation.Core.Profile
                 // the specifications accept several versions and one is in use (chosen or automatic): information, not a
                 // warning (the status stayed yellow for good; Neon's audit of 07/12/2026)
                 if (common.Count == versions.Count && (profile.Schema != null || automatic != null)) informative++;
+                if (common.Count == 0 && profile.Schema == null) messages.Add(Outliers(library.Specifications, versions));
             }
 
             IfcSchemaVersion? schema = profile.Schema ?? automatic;
@@ -149,6 +150,21 @@ namespace BIMinFormation.Core.Profile
         public static IfcSchemaVersion Automatic(IReadOnlyList<IfcSchemaVersion> versions, ExporterCatalog exporter) =>
             versions.Where(v => exporter.CanExport(v) && (v != IfcSchemaVersion.Ifc4X3Add2 || exporter.Ifc4x3WithQuantities))
                 .DefaultIfEmpty(versions.Max()).Max();
+
+        /// <summary>
+        /// No version every specification accepts: the one most of them accept and the few that keep it from being automatic
+        /// ("IFC4X3_ADD2 vale para 625 de 626 fichas; não aceita: Quadro (ELE_QDR_Quadro.ids)"). A library made to serve
+        /// IFC4 and IFC 4.3 (user's design, 08/12/2026) usually has one file without the newer version by mistake.
+        /// </summary>
+        private static string Outliers(IReadOnlyList<Specification> specifications, IReadOnlyList<IfcSchemaVersion> versions)
+        {
+            var best = versions.OrderByDescending(v => specifications.Count(s => s.IfcVersions.Contains(v))).ThenByDescending(v => v).First();
+            var outside = specifications.Where(s => !s.IfcVersions.Contains(best)).ToList();
+            var shown = outside.Take(3).Select(s => s.Name + (s.SourceFile != null ? " (" + Path.GetFileName(s.SourceFile) + ")" : ""));
+            return Name(best) + Tr.T(" vale para ") + (specifications.Count - outside.Count) + Tr.T(" de ") + specifications.Count
+                   + Tr.T(" fichas; não aceita") + (outside.Count == 1 ? ": " : Tr.T("m: ")) + string.Join("; ", shown)
+                   + (outside.Count > 3 ? Tr.T(" e mais ") + (outside.Count - 3) : "") + ".";
+        }
 
         /// <summary>"IFC2X3, IFC4 e IFC4X3_ADD2".</summary>
         private static string List(IReadOnlyList<string> items) =>
