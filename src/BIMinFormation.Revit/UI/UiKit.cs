@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 namespace BIMinFormation.Revit.UI
@@ -47,12 +49,415 @@ namespace BIMinFormation.Revit.UI
 
         public static Padding Px(int left, int top, int right, int bottom) => new Padding(Px(left), Px(top), Px(right), Px(bottom));
 
-        /// <summary>Width of the text in the window font, with some margin.</summary>
-        public static int TextWidth(string text) => TextRenderer.MeasureText(text, Font).Width + Px(8);
-        public static readonly Color Muted = Color.FromArgb(120, 120, 120);
-        public static readonly Color Pending = Color.FromArgb(178, 34, 34);
-        public static readonly Color Done = Color.FromArgb(34, 120, 60);
-        public static readonly Color Warning = Color.FromArgb(176, 112, 0);
+        /// <summary>The palette of the windows now (plan, I.15 U6); <see cref="ThemeChanged"/> changes it.</summary>
+        public static Theme Theme { get; private set; } = Theme.Light;
+
+        public static Color Muted => Theme.Muted;
+        public static Color Pending => Theme.Pending;
+        public static Color Done => Theme.Done;
+        public static Color Warning => Theme.Warning;
+
+        /// <summary>
+        /// The theme the settings ask for: "auto" follows Revit (dark only from Revit 2024 on; the 2023 has no dark theme), and
+        /// "light"/"dark" force it (the dark one also in the 2023).
+        /// </summary>
+        public static Theme Resolve(string setting) =>
+            setting == "dark" ? Theme.Dark
+            : setting == "light" ? Theme.Light
+            : RevitDark() ? Theme.Dark : Theme.Light;
+
+        private static bool RevitDark()
+        {
+#if REVIT2025_OR_GREATER
+            try
+            {
+                return Autodesk.Revit.UI.UIThemeManager.CurrentTheme == Autodesk.Revit.UI.UITheme.Dark;
+            }
+            catch (Exception)
+            {
+                return false; // outside Revit (tests)
+            }
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>Reads the theme from the settings (at load, after Settings, when Revit changes its theme).</summary>
+        public static void LoadTheme() => Theme = Resolve(PluginSettings.Load().Theme);
+
+        /// <summary>
+        /// Revit changed its theme, or the user chose another one in Settings: the palette is read again and every window of
+        /// the plugin open is painted again, without closing (plan, I.15 U6).
+        /// </summary>
+        public static void ThemeChanged()
+        {
+            var before = Theme;
+            LoadTheme();
+            if (before == Theme) return;
+            foreach (var form in Application.OpenForms.Cast<Form>().Where(f => Themed.TryGetValue(f, out _)).ToList())
+            {
+                try
+                {
+                    ApplyTheme(form);
+                    form.Invalidate(true);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Theme: " + form.Text, ex);
+                }
+            }
+
+            ConformityPane.ApplyTheme();
+        }
+
+        /// <summary>The forms painted by <see cref="ApplyTheme"/> (the ones painted again when the theme changes).</summary>
+        private static readonly ConditionalWeakTable<Form, object> Themed = new ConditionalWeakTable<Form, object>();
+
+        /// <summary>Containers that paint the controls added to them later (pages built when the tab opens, rows of a list).</summary>
+        private static readonly ConditionalWeakTable<Control, object> Watched = new ConditionalWeakTable<Control, object>();
+
+        /// <summary>Controls that paint themselves (the tab strip): <see cref="ApplyTheme"/> leaves them.</summary>
+        private static readonly ConditionalWeakTable<Control, object> OwnColors = new ConditionalWeakTable<Control, object>();
+
+        internal static void KeepColors(Control control)
+        {
+            OwnColors.Remove(control);
+            OwnColors.Add(control, new object());
+        }
+
+        /// <summary>
+        /// Paints a window and everything in it with the palette (plan, I.15 U6). A color with a meaning (pending red, ok green,
+        /// muted gray, the notice yellow) keeps its meaning in the new palette; any other color is left as it is. The light
+        /// theme gives the look of before. Controls added later are painted when added.
+        /// </summary>
+        public static void ApplyTheme(Control root)
+        {
+            if (root is Form form)
+            {
+                if (!Themed.TryGetValue(form, out _)) Themed.Add(form, new object());
+                form.BackColor = Theme.Surface;
+                form.ForeColor = Theme.Text;
+                NativeTheme.TitleBar(form, Theme.IsDark);
+            }
+
+            Paint(root);
+        }
+
+        private static void Paint(Control control)
+        {
+            if (!(control is Form)) PaintOne(control);
+            if (!Watched.TryGetValue(control, out _))
+            {
+                Watched.Add(control, new object());
+                control.ControlAdded += (s, e) =>
+                {
+                    if (e.Control != null) Paint(e.Control);
+                };
+                control.HandleCreated += (s, e) => NativeTheme.Scrollbars((Control)s!, Theme.IsDark);
+            }
+
+            if (control.IsHandleCreated) NativeTheme.Scrollbars(control, Theme.IsDark);
+            foreach (Control child in control.Controls) Paint(child);
+        }
+
+        private static void PaintOne(Control control)
+        {
+            if (OwnColors.TryGetValue(control, out _)) return;
+            var theme = Theme;
+            if (control is Label and not LinkLabel || control is ButtonBase) HookDisabled(control);
+            if (control is ComboBox hooked) NativeTheme.HookCombo(hooked);
+            switch (control)
+            {
+                case DataGridView grid:
+                    PaintGrid(grid);
+                    return;
+                case TreeView tree:
+                    tree.BackColor = theme.Window;
+                    tree.ForeColor = theme.Text;
+                    tree.LineColor = theme.Muted;
+                    PaintNodes(tree.Nodes);
+                    return;
+                case ListView list:
+                    list.BackColor = theme.Window;
+                    list.ForeColor = theme.Text;
+                    return;
+                case TextBoxBase box:
+                    // a read-only box has the window color of a panel, an editable one the color of a field
+                    box.BackColor = Map(box.BackColor, theme.Window);
+                    box.ForeColor = Map(box.ForeColor, theme.Text);
+                    return;
+                case ComboBox combo:
+                    combo.BackColor = theme.Window;
+                    combo.ForeColor = theme.Text;
+                    // a closed list (DropDownList) is drawn by the visual style, light, unless flat
+                    combo.FlatStyle = theme.IsDark ? FlatStyle.Flat : FlatStyle.Standard;
+                    return;
+                case ListBox listBox:
+                    listBox.BackColor = theme.Window;
+                    listBox.ForeColor = theme.Text;
+                    return;
+                case ButtonBase button when !(button is RadioButton { Appearance: Appearance.Normal } || button is CheckBox { Appearance: Appearance.Normal }):
+                    if (theme.IsDark)
+                    {
+                        button.FlatStyle = FlatStyle.Flat;
+                        button.FlatAppearance.BorderColor = theme.Border;
+                        button.FlatAppearance.MouseOverBackColor = theme.Hover;
+                        button.BackColor = theme.Button;
+                        button.ForeColor = theme.Text;
+                    }
+                    else
+                    {
+                        button.FlatStyle = FlatStyle.Standard;
+                        button.BackColor = SystemColors.Control;
+                        button.UseVisualStyleBackColor = true;
+                        button.ForeColor = SystemColors.ControlText;
+                    }
+
+                    return;
+                case LinkLabel link:
+                    link.LinkColor = theme.Link;
+                    link.ActiveLinkColor = theme.Link;
+                    link.VisitedLinkColor = theme.Link;
+                    link.BackColor = Map(link.BackColor, theme.Surface);
+                    return;
+                default:
+                    control.BackColor = Map(control.BackColor, control.BackColor);
+                    control.ForeColor = Map(control.ForeColor, control.ForeColor);
+                    return;
+            }
+        }
+
+        /// <summary>Controls whose text the plugin draws again when turned off in the dark theme.</summary>
+        private static readonly ConditionalWeakTable<Control, object> DisabledHooks = new ConditionalWeakTable<Control, object>();
+
+        /// <summary>
+        /// A label, check box or button turned off: Windows draws its text engraved, dark on the dark background (user report
+        /// of 11/12/2026, "alguns textos ficaram escuros"). In the dark theme the text is drawn again over it, in
+        /// <see cref="Theme.DisabledText"/>; the light theme keeps the drawing of Windows.
+        /// </summary>
+        private static void HookDisabled(Control control)
+        {
+            if (DisabledHooks.TryGetValue(control, out _)) return;
+            DisabledHooks.Add(control, new object());
+            control.Paint += (s, e) =>
+            {
+                if (control.Enabled || !Theme.IsDark || control.Text.Length == 0) return;
+                try
+                {
+                    RedrawDisabled(control, e.Graphics);
+                }
+                catch (Exception ex)
+                {
+                    Log.Info("Theme: disabled text of " + control.GetType().Name + ": " + ex.Message);
+                }
+            };
+            control.EnabledChanged += (s, e) => control.Invalidate();
+        }
+
+        private static void RedrawDisabled(Control control, Graphics graphics)
+        {
+            var back = control.BackColor.A < 255 ? control.Parent?.BackColor ?? Theme.Surface : control.BackColor;
+            Rectangle area;
+            ContentAlignment align;
+            var flags = TextFormatFlags.NoPadding;
+            switch (control)
+            {
+                case Label label:
+                    area = new Rectangle(label.Padding.Left, label.Padding.Top,
+                        Math.Max(0, label.ClientSize.Width - label.Padding.Horizontal), Math.Max(0, label.ClientSize.Height - label.Padding.Vertical));
+                    align = label.TextAlign;
+                    if (!label.AutoSize) flags |= TextFormatFlags.WordBreak;
+                    if (label.AutoEllipsis) flags |= TextFormatFlags.EndEllipsis;
+                    if (!label.UseMnemonic) flags |= TextFormatFlags.NoPrefix;
+                    using (var brush = new SolidBrush(back)) graphics.FillRectangle(brush, label.ClientRectangle);
+                    break;
+                case CheckBox { Appearance: Appearance.Normal } or RadioButton { Appearance: Appearance.Normal }:
+                    // the text is to the right of the glyph (the glyph of Windows stays)
+                    var button = (ButtonBase)control;
+                    int glyph = (control is CheckBox
+                        ? System.Windows.Forms.CheckBoxRenderer.GetGlyphSize(graphics, System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedDisabled)
+                        : System.Windows.Forms.RadioButtonRenderer.GetGlyphSize(graphics, System.Windows.Forms.VisualStyles.RadioButtonState.UncheckedDisabled)).Width + Px(3);
+                    area = new Rectangle(glyph, 0, Math.Max(0, control.ClientSize.Width - glyph), control.ClientSize.Height);
+                    align = button.TextAlign;
+                    using (var brush = new SolidBrush(back)) graphics.FillRectangle(brush, area);
+                    area = new Rectangle(area.X + button.Padding.Left, area.Y + button.Padding.Top,
+                        Math.Max(0, area.Width - button.Padding.Horizontal), Math.Max(0, area.Height - button.Padding.Vertical));
+                    break;
+                case ButtonBase other:
+                    // a button: inside its border
+                    var inside = Rectangle.Inflate(other.ClientRectangle, -Px(2), -Px(2));
+                    using (var brush = new SolidBrush(other.BackColor.A < 255 ? back : other.BackColor)) graphics.FillRectangle(brush, inside);
+                    area = inside;
+                    align = other.TextAlign;
+                    flags |= TextFormatFlags.EndEllipsis;
+                    break;
+                default:
+                    return;
+            }
+
+            flags |= align switch
+            {
+                ContentAlignment.TopLeft => TextFormatFlags.Top | TextFormatFlags.Left,
+                ContentAlignment.TopCenter => TextFormatFlags.Top | TextFormatFlags.HorizontalCenter,
+                ContentAlignment.TopRight => TextFormatFlags.Top | TextFormatFlags.Right,
+                ContentAlignment.MiddleLeft => TextFormatFlags.VerticalCenter | TextFormatFlags.Left,
+                ContentAlignment.MiddleCenter => TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter,
+                ContentAlignment.MiddleRight => TextFormatFlags.VerticalCenter | TextFormatFlags.Right,
+                ContentAlignment.BottomLeft => TextFormatFlags.Bottom | TextFormatFlags.Left,
+                ContentAlignment.BottomCenter => TextFormatFlags.Bottom | TextFormatFlags.HorizontalCenter,
+                _ => TextFormatFlags.Bottom | TextFormatFlags.Right,
+            };
+            TextRenderer.DrawText(graphics, control.Text, control.Font, area, Theme.DisabledText, flags);
+        }
+
+        /// <summary>The same meaning in the palette now (a color of either palette); <paramref name="other"/> for any other color.</summary>
+        internal static Color Map(Color color, Color other)
+        {
+            int argb = color.ToArgb();
+            foreach (var palette in new[] { Theme.Light, Theme.Dark })
+            {
+                var role = palette.RoleOf(argb);
+                if (role != null) return Theme.Role(role.Value);
+            }
+
+            return other;
+        }
+
+        private static void PaintNodes(TreeNodeCollection nodes)
+        {
+            foreach (TreeNode node in nodes)
+            {
+                if (!node.ForeColor.IsEmpty) node.ForeColor = Map(node.ForeColor, node.ForeColor);
+                if (!node.BackColor.IsEmpty) node.BackColor = Map(node.BackColor, node.BackColor);
+                PaintNodes(node.Nodes);
+            }
+        }
+
+        /// <summary>A grid in the palette: background, cells, header, selection, and the rows already there.</summary>
+        internal static void PaintGrid(DataGridView grid)
+        {
+            var theme = Theme;
+            grid.BackgroundColor = theme.Window;
+            grid.GridColor = theme.Border;
+            grid.DefaultCellStyle.BackColor = theme.Window;
+            grid.DefaultCellStyle.ForeColor = theme.Text;
+            grid.DefaultCellStyle.SelectionBackColor = Map(grid.DefaultCellStyle.SelectionBackColor, theme.Highlight);
+            grid.DefaultCellStyle.SelectionForeColor = Map(grid.DefaultCellStyle.SelectionForeColor, theme.HighlightText);
+            grid.ColumnHeadersDefaultCellStyle.BackColor = theme.Surface;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Text;
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.Surface;
+            grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = theme.Text;
+            // the header of the light theme as the window made it; the dark one is painted (the visual style draws it light)
+            if (!GridVisualHeaders.TryGetValue(grid, out _)) GridVisualHeaders.Add(grid, grid.EnableHeadersVisualStyles);
+            GridVisualHeaders.TryGetValue(grid, out object? visual);
+            grid.EnableHeadersVisualStyles = !theme.IsDark && (bool)visual!;
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                PaintStyle(row.DefaultCellStyle);
+                foreach (DataGridViewCell cell in row.Cells)
+                {
+                    if (cell.HasStyle) PaintStyle(cell.Style);
+                }
+            }
+        }
+
+        /// <summary>Whether the header of each grid used the visual style when first painted (for the way back to the light theme).</summary>
+        private static readonly ConditionalWeakTable<DataGridView, object> GridVisualHeaders = new ConditionalWeakTable<DataGridView, object>();
+
+        private static void PaintStyle(DataGridViewCellStyle style)
+        {
+            if (!style.BackColor.IsEmpty) style.BackColor = Map(style.BackColor, style.BackColor);
+            if (!style.ForeColor.IsEmpty) style.ForeColor = Map(style.ForeColor, style.ForeColor);
+            if (!style.SelectionBackColor.IsEmpty) style.SelectionBackColor = Map(style.SelectionBackColor, style.SelectionBackColor);
+            if (!style.SelectionForeColor.IsEmpty) style.SelectionForeColor = Map(style.SelectionForeColor, style.SelectionForeColor);
+        }
+
+        /// <summary>
+        /// Contrast ratio of two colors (WCAG 2.1, 1 to 21): text needs 4.5 against its background (plan, I.15 U5 and U6).
+        /// </summary>
+        public static double Contrast(Color a, Color b)
+        {
+            static double Channel(int value)
+            {
+                double c = value / 255.0;
+                return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+
+            static double Luminance(Color c) => 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+            double la = Luminance(a), lb = Luminance(b);
+            return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        }
+
+        /// <summary>
+        /// A strip of tab buttons above a <see cref="TabControl"/> whose own headers are hidden (plan, I.15 U5): the tab
+        /// chosen in the accent color, white and bold, with a bar under it; the others in the window color. The strip keeps no
+        /// state: it follows <see cref="TabControl.SelectedIndex"/> (a change undone by the window shows at once).
+        /// </summary>
+        public static Control TabStrip(TabControl tabs, params string[] titles)
+        {
+            var strip = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = Px(8, 6, 8, 0), Margin = Padding.Empty,
+            };
+            var buttons = new List<RadioButton>();
+            for (int i = 0; i < titles.Length; i++)
+            {
+                int index = i;
+                var button = new RadioButton
+                {
+                    Text = titles[i],
+                    Appearance = Appearance.Button,
+                    FlatStyle = FlatStyle.Flat,
+                    AutoSize = true,
+                    TabStop = false,
+                    Padding = Px(14, 6, 14, 6),
+                    Margin = Px(0, 0, 2, 0),
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    AutoCheck = false,
+                };
+                button.FlatAppearance.BorderSize = 0;
+                button.Click += (s, e) =>
+                {
+                    if (tabs.SelectedIndex != index) tabs.SelectedIndex = index;
+                };
+                button.Paint += (s, e) =>
+                {
+                    if (!button.Checked) return;
+                    using var bar = new SolidBrush(Theme.AccentBar);
+                    e.Graphics.FillRectangle(bar, 0, button.Height - Px(3), button.Width, Px(3));
+                };
+                KeepColors(button);
+                buttons.Add(button);
+                strip.Controls.Add(button);
+            }
+
+            void Update()
+            {
+                var theme = Theme;
+                for (int i = 0; i < buttons.Count; i++)
+                {
+                    var button = buttons[i];
+                    bool chosen = i == tabs.SelectedIndex;
+                    button.Checked = chosen;
+                    button.BackColor = chosen ? theme.Accent : theme.Surface;
+                    button.ForeColor = chosen ? theme.AccentText : theme.Muted;
+                    button.FlatAppearance.MouseOverBackColor = chosen ? theme.Accent : theme.Hover;
+                    button.FlatAppearance.MouseDownBackColor = chosen ? theme.Accent : theme.Hover;
+                    button.FlatAppearance.CheckedBackColor = theme.Accent;
+                    button.Font = chosen ? Bold : Font;
+                    button.Invalidate();
+                }
+            }
+
+            tabs.SelectedIndexChanged += (s, e) => Update();
+            strip.BackColorChanged += (s, e) => Update(); // the theme changed (ApplyTheme paints the strip)
+            Update();
+            return strip;
+        }
+
+        private static Font? _bold;
+
+        private static Font Bold => _bold != null && _bold.Size == Font.Size ? _bold : _bold = new Font(Font, FontStyle.Bold);
 
         public static void Setup(Form form, string title, Size size)
         {
@@ -64,6 +469,8 @@ namespace BIMinFormation.Revit.UI
             form.StartPosition = FormStartPosition.CenterParent;
             form.ShowInTaskbar = false;
             form.KeyPreview = true;
+            // the palette of the plugin (plan, I.15 U6): painted when the window is created, with every control already in it
+            form.HandleCreated += (s, e) => ApplyTheme(form);
         }
 
         public static DataGridView Grid()
@@ -128,24 +535,186 @@ namespace BIMinFormation.Revit.UI
             flow.Controls.AddRange(buttons);
             summary.Dock = DockStyle.Fill;
             summary.TextAlign = ContentAlignment.MiddleLeft;
+            // a text longer than the room ends in "…" and shows whole in the tooltip (I.14 R3-09)
+            summary.AutoEllipsis = true;
             summary.ForeColor = Muted;
             panel.Controls.Add(summary);
             panel.Controls.Add(flow);
             return panel;
         }
+    }
+    /// <summary>
+    /// A <see cref="TabControl"/> without its own tab headers (plan, I.15 U5): <see cref="UiKit.TabStrip"/> draws them, with
+    /// contrast and in the theme (the system tabs cannot be painted, nor the band behind them). Only the pages change here;
+    /// SelectedIndex, its event and Ctrl+Tab stay as they were.
+    /// </summary>
+    internal sealed class HiddenTabs : TabControl
+    {
+        private const int AdjustRect = 0x1328; // TCM_ADJUSTRECT
 
-        /// <summary>Sort glyph in the header (two states: ascending and descending).</summary>
-        public static void ShowSort(DataGridView grid, int column, bool ascending)
+        protected override void WndProc(ref Message m)
         {
-            foreach (DataGridViewColumn c in grid.Columns)
+            if (m.Msg == AdjustRect && !DesignMode)
             {
-                c.HeaderCell.SortGlyphDirection = SortOrder.None;
+                m.Result = (IntPtr)1; // the pages take the whole control: no header, no border
+                return;
             }
 
-            if (column >= 0)
+            base.WndProc(ref m);
+        }
+    }
+
+    /// <summary>A meaning a color has in the windows, so that a color keeps it when the theme changes (<see cref="UiKit.Map"/>).</summary>
+    internal enum ThemeRole
+    {
+        Window,
+        Surface,
+        Text,
+        Muted,
+        Border,
+        Highlight,
+        Info,
+        Pending,
+        Done,
+        Warning,
+        Changed,
+    }
+
+    /// <summary>
+    /// The palette of the plugin windows (plan, I.15 U6), light or dark. The light one is the look of before (system colors);
+    /// the dark one follows the Revit dark theme. Text colors pass 4.5:1 against Window and Surface in both (<see cref="UiKit.Contrast"/>).
+    /// The colors painted in the model view (<c>ViewColors</c>) are not here: they belong to the model, not to the window.
+    /// </summary>
+    internal sealed class Theme
+    {
+        public bool IsDark { get; private set; }
+
+        /// <summary>Background of lists, grids and fields.</summary>
+        public Color Window { get; private set; }
+
+        /// <summary>Background of the window and its panels, of the grid header and of a locked cell.</summary>
+        public Color Surface { get; private set; }
+
+        public Color Text { get; private set; }
+        public Color Muted { get; private set; }
+
+        /// <summary>Text of a control turned off, drawn by the plugin in the dark theme (Windows draws it dark on dark).</summary>
+        public Color DisabledText { get; private set; }
+
+        /// <summary>Lines of the grid, button borders, and the chosen line of the fields grid.</summary>
+        public Color Border { get; private set; }
+
+        /// <summary>The chosen line of the fields grid (the light theme: the gray of before).</summary>
+        public Color Selection => Border;
+
+        /// <summary>The chosen node of a list.</summary>
+        public Color Highlight { get; private set; }
+
+        public Color HighlightText { get; private set; }
+
+        /// <summary>The tab chosen (and its text, and the bar under it).</summary>
+        public Color Accent { get; private set; }
+
+        public Color AccentText { get; private set; }
+        public Color AccentBar { get; private set; }
+        public Color Hover { get; private set; }
+
+        /// <summary>Background of a button in the dark theme (the light one keeps the visual style).</summary>
+        public Color Button { get; private set; }
+
+        public Color Link { get; private set; }
+
+        /// <summary>The notice line above the footer.</summary>
+        public Color Info { get; private set; }
+
+        public Color Pending { get; private set; }
+        public Color Done { get; private set; }
+        public Color Warning { get; private set; }
+
+        /// <summary>"Changed, not applied yet" (the blue of the situation column).</summary>
+        public Color Changed { get; private set; }
+
+        /// <summary>Background of a value the window does not let edit.</summary>
+        public Color Locked => Surface;
+
+        public static readonly Theme Light = new Theme
+        {
+            IsDark = false,
+            Window = SystemColors.Window,
+            Surface = SystemColors.Control,
+            Text = SystemColors.ControlText,
+            Muted = Color.FromArgb(105, 105, 105),
+            DisabledText = SystemColors.GrayText,
+            Border = SystemColors.ControlLight,
+            Highlight = SystemColors.Highlight,
+            HighlightText = SystemColors.HighlightText,
+            // white on it passes 4.5:1 (the Revit blue #0696D7 gives about 3.4)
+            Accent = Color.FromArgb(11, 111, 164),
+            AccentText = Color.White,
+            AccentBar = Color.FromArgb(4, 62, 94),
+            Hover = Color.FromArgb(225, 236, 245),
+            Button = SystemColors.Control,
+            Link = Color.FromArgb(0, 90, 170),
+            Info = SystemColors.Info,
+            Pending = Color.FromArgb(178, 34, 34),
+            Done = Color.FromArgb(34, 120, 60),
+            Warning = Color.FromArgb(150, 95, 0),
+            Changed = Color.FromArgb(0, 102, 204),
+        };
+
+        public static readonly Theme Dark = new Theme
+        {
+            IsDark = true,
+            Window = Color.FromArgb(30, 30, 30),
+            Surface = Color.FromArgb(45, 45, 48),
+            Text = Color.FromArgb(230, 230, 230),
+            Muted = Color.FromArgb(165, 165, 165),
+            DisabledText = Color.FromArgb(140, 140, 140),
+            Border = Color.FromArgb(70, 70, 74),
+            Highlight = Color.FromArgb(11, 111, 164),
+            HighlightText = Color.White,
+            Accent = Color.FromArgb(11, 111, 164),
+            AccentText = Color.White,
+            AccentBar = Color.FromArgb(110, 190, 240),
+            Hover = Color.FromArgb(62, 62, 66),
+            Button = Color.FromArgb(58, 58, 62),
+            Link = Color.FromArgb(110, 180, 255),
+            Info = Color.FromArgb(72, 64, 32),
+            Pending = Color.FromArgb(240, 112, 112),
+            Done = Color.FromArgb(92, 201, 138),
+            Warning = Color.FromArgb(224, 160, 64),
+            Changed = Color.FromArgb(110, 175, 255),
+        };
+
+        /// <summary>The color of a meaning in this palette.</summary>
+        public Color Role(ThemeRole role) => role switch
+        {
+            ThemeRole.Window => Window,
+            ThemeRole.Surface => Surface,
+            ThemeRole.Text => Text,
+            ThemeRole.Muted => Muted,
+            ThemeRole.Border => Border,
+            ThemeRole.Highlight => Highlight,
+            ThemeRole.Info => Info,
+            ThemeRole.Pending => Pending,
+            ThemeRole.Done => Done,
+            ThemeRole.Warning => Warning,
+            ThemeRole.Changed => Changed,
+            _ => Text,
+        };
+
+        /// <summary>The meaning of a color of this palette (the first one, in the order of <see cref="ThemeRole"/>); <c>null</c> = none.</summary>
+        public ThemeRole? RoleOf(int argb)
+        {
+            foreach (ThemeRole role in Enum.GetValues(typeof(ThemeRole)))
             {
-                grid.Columns[column].HeaderCell.SortGlyphDirection = ascending ? SortOrder.Ascending : SortOrder.Descending;
+                if (Role(role).ToArgb() == argb) return role;
             }
+
+            // the colors of before the palette (UiKit.Muted and Warning of the 0.9.x windows)
+            if (!IsDark && argb == Color.FromArgb(120, 120, 120).ToArgb()) return ThemeRole.Muted;
+            if (!IsDark && argb == Color.FromArgb(176, 112, 0).ToArgb()) return ThemeRole.Warning;
+            return null;
         }
     }
 }

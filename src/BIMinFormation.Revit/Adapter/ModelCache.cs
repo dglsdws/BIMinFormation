@@ -27,6 +27,13 @@ namespace BIMinFormation.Revit.Adapter
             public readonly Dictionary<long, ElementState> States = new Dictionary<long, ElementState>();
             public readonly Dictionary<long, long> TypeOf = new Dictionary<long, long>();
             public readonly HashSet<long> Dirty = new HashSet<long>();
+
+            /// <summary>Levels and materials seen in the last read: one of them deleted reads everything again (I.13 R2-11).</summary>
+            public readonly HashSet<long> LevelsAndMaterials = new HashSet<long>();
+
+            /// <summary>The last model read, and whether the document changed since (any transaction).</summary>
+            public ModelState? Last;
+            public bool Stale = true;
         }
 
         private static readonly List<Entry> Entries = new List<Entry>();
@@ -45,8 +52,19 @@ namespace BIMinFormation.Revit.Adapter
         private static void OnChanged(object? sender, DocumentChangedEventArgs e)
         {
             var entry = Find(e.GetDocument());
-            if (entry == null || entry.AllDirty) return;
+            if (entry == null) return;
+            entry.Stale = true;
+            if (entry.AllDirty) return;
             var document = e.GetDocument();
+            // a level (building storey mark, elevation) or a material (name, density) reaches elements that did not change: the
+            // container and the material read stayed old (I.13 R2-11). Rare events: everything is read again
+            if (e.GetAddedElementIds().Concat(e.GetModifiedElementIds()).Any(id => document.GetElement(id) is Level || document.GetElement(id) is Material)
+                || e.GetDeletedElementIds().Any(id => entry.LevelsAndMaterials.Contains(id.IdValue())))
+            {
+                entry.AllDirty = true;
+                return;
+            }
+
             foreach (var id in e.GetAddedElementIds()) entry.Dirty.Add(id.IdValue());
             foreach (var id in e.GetDeletedElementIds())
             {
@@ -85,6 +103,14 @@ namespace BIMinFormation.Revit.Adapter
                 entry.AllDirty = true;
             }
 
+            // nothing changed in the document since the last read: the same model (report of 10/12/2026: every element shown in
+            // the Elements window went through the whole model again, several times)
+            if (!entry.AllDirty && !entry.Stale && entry.Last != null)
+            {
+                LastReadCount = 0;
+                return entry.Last;
+            }
+
             var model = ModelReader.ModelElements(document);
             var elements = model.Concat(ModelReader.Storeys(document, model)).ToList();
             var toRead = elements.Where(e => entry.AllDirty || entry.Dirty.Contains(e.Id.IdValue()) || !entry.States.ContainsKey(e.Id.IdValue()))
@@ -105,6 +131,9 @@ namespace BIMinFormation.Revit.Adapter
 
             entry.Dirty.Clear();
             entry.AllDirty = false;
+            entry.LevelsAndMaterials.Clear();
+            entry.LevelsAndMaterials.UnionWith(new FilteredElementCollector(document).OfClass(typeof(Level)).ToElementIds().Select(i => i.IdValue()));
+            entry.LevelsAndMaterials.UnionWith(new FilteredElementCollector(document).OfClass(typeof(Material)).ToElementIds().Select(i => i.IdValue()));
             LastReadCount = toRead.Count;
             var present = new HashSet<long>(elements.Select(e => e.Id.IdValue()));
             foreach (long gone in entry.States.Keys.Where(k => !present.Contains(k)).ToList())
@@ -114,8 +143,10 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             // project, building and site from Project Information: few, read every time
-            return new ModelState(context.Schema, elements.Select(e => entry.States[e.Id.IdValue()])
+            entry.Last = new ModelState(context.Schema, elements.Select(e => entry.States[e.Id.IdValue()])
                 .Concat(context.Reader.ReadProjectLevel(document)).ToList(), context.Reader.ReadSystems(document));
+            entry.Stale = false;
+            return entry.Last;
         }
     }
 }

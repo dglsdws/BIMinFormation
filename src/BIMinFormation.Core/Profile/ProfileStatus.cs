@@ -46,7 +46,7 @@ namespace BIMinFormation.Core.Profile
         {
             if (string.IsNullOrWhiteSpace(profile.IdsFolder))
             {
-                return Fail(Tr.T("Escolha a pasta com os arquivos .ids recebidos do contratante."));
+                return Fail(Tr.T("Escolha a fonte dos .ids recebidos do contratante: um arquivo ou uma pasta."));
             }
 
             if (!Directory.Exists(profile.IdsFolder))

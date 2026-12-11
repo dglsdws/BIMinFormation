@@ -6,6 +6,7 @@ using BIMinFormation.Core.Classification;
 using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Adapter;
+using BIMinFormation.Rules;
 
 namespace BIMinFormation.Revit.Services
 {
@@ -40,9 +41,6 @@ namespace BIMinFormation.Revit.Services
 
         /// <summary>Codes the element has, per system (read like the exporter: ClassificationCode parameters, "[System]code").</summary>
         public Dictionary<string, string> Codes { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        /// <summary>Something chosen and not applied yet.</summary>
-        public bool HasPending => Chosen != null || ChosenEntity != null || ChosenCodes.Count > 0;
 
         /// <summary>What Apply writes: the choices together (see <see cref="ClassificationAction.Compose"/>).</summary>
         public ClassificationAction? Effective(IfcSchemaVersion schema) => ClassificationAction.Compose(Chosen, ChosenEntity, ChosenCodes, schema);
@@ -172,58 +170,52 @@ namespace BIMinFormation.Revit.Services
         public static List<ClassificationRow> BuildRows(Document document, PluginContext context)
         {
             var model = ModelCache.Read(document, context);
-            var recognizer = new Recognizer(context.Library.Specifications);
-            var rows = new List<ClassificationRow>();
+            var recognizer = context.Recognizer;
             int order = 0;
-            foreach (var element in ModelReader.ModelElements(document))
+
+            // no row for the building (Project Information): what a specification calls a building is not necessarily the
+            // project (in the BIM PR protocol it is a massing study); it is in the Spatial Elements
+            return ModelReader.ModelElements(document).Select(e => Row(document, e, model, recognizer, order++)).ToList();
+        }
+
+        /// <summary>The classification of one element (the Elements window): what it is now, the specifications recognized and its codes.</summary>
+        public static ClassificationRow Row(Document document, PluginContext context, Element element) =>
+            Row(document, element, ModelCache.Read(document, context), context.Recognizer, 0);
+
+        private static ClassificationRow Row(Document document, Element element, ModelState model, Recognizer recognizer, int order)
+        {
+            var type = document.GetElement(element.GetTypeId()) as ElementType;
+            var (entity, origin) = ModelReader.Entity(element, type);
+            var state = model.Find(element.Id.IdValue().ToString());
+            var row = new ClassificationRow
             {
-                var type = document.GetElement(element.GetTypeId()) as ElementType;
-                var (entity, origin) = ModelReader.Entity(element, type);
-                var state = model.Find(element.Id.IdValue().ToString());
-                rows.Add(new ClassificationRow
+                Id = element.Id,
+                Order = order,
+                Name = element.Name,
+                Category = element.Category?.Name ?? "",
+                TypeName = type?.Name ?? "",
+                IsStairRun = element is Autodesk.Revit.DB.Architecture.StairsRun,
+                RunWithEntity = element is Autodesk.Revit.DB.Architecture.StairsRun && ModelReader.HasExportAs(element),
+                Level = (document.GetElement(element.LevelId) as Level)?.Name ?? "",
+                CurrentEntity = entity,
+                CurrentPredefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
+                                    ?? (type == null ? null : ModelReader.Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE)),
+                Origin = origin,
+                Recognition = state == null ? null : recognizer.Recognize(state, model),
+            };
+            if (state != null)
+            {
+                foreach (var classification in state.Classifications)
                 {
-                    Id = element.Id,
-                    Order = order++,
-                    Name = element.Name,
-                    Category = element.Category?.Name ?? "",
-                    TypeName = type?.Name ?? "",
-                    IsStairRun = element is Autodesk.Revit.DB.Architecture.StairsRun,
-                    RunWithEntity = element is Autodesk.Revit.DB.Architecture.StairsRun && ModelReader.HasExportAs(element),
-                    Level = (document.GetElement(element.LevelId) as Level)?.Name ?? "",
-                    CurrentEntity = entity,
-                    CurrentPredefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
-                                        ?? (type == null ? null : ModelReader.Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE)),
-                    Origin = origin,
-                    Recognition = state == null ? null : recognizer.Recognize(state, model),
-                });
-                if (state != null)
-                {
-                    foreach (var classification in state.Classifications)
+                    string system = classification.System ?? "";
+                    if (!row.Codes.ContainsKey(system) && classification.Values.Count > 0)
                     {
-                        string system = classification.System ?? "";
-                        if (!rows[rows.Count - 1].Codes.ContainsKey(system) && classification.Values.Count > 0)
-                        {
-                            rows[rows.Count - 1].Codes[system] = classification.Values[0];
-                        }
+                        row.Codes[system] = classification.Values[0];
                     }
                 }
             }
 
-            // no row for the building (Project Information): what a specification calls a building is not necessarily the
-            // project (in the BIM PR protocol it is a massing study); its properties are still filled in Fill In Parameters
-            return rows;
-        }
-
-        /// <summary>
-        /// The specifications that will apply to the element with the choices not applied yet (the element state after them,
-        /// recognized as the IFC check does); <c>null</c> when the element is not in the model read.
-        /// </summary>
-        public static IReadOnlyList<Specification>? Preview(Document document, PluginContext context, Recognizer recognizer, ClassificationRow row)
-        {
-            var action = row.Effective(context.Schema);
-            if (action == null || row.Recognition == null) return null;
-            var model = ModelCache.Read(document, context);
-            return recognizer.Recognize(action.ApplyTo(row.Recognition.Element), model).Specifications;
+            return row;
         }
 
         /// <summary>Writes, in a single transaction, every row with a chosen specification (not only the selection).</summary>
@@ -295,7 +287,7 @@ namespace BIMinFormation.Revit.Services
 
             foreach (string attribute in pending.SelectMany(r => effective[r].Attributes.Keys).Distinct())
             {
-                if (ValueOrigins.AttributeOverrides.TryGetValue(attribute, out var parameter))
+                if (AttributePaths.OverrideParameter(attribute) is { } parameter)
                 {
                     writer.Ensure(Overrides.Request(parameter), categories);
                 }
@@ -484,12 +476,23 @@ namespace BIMinFormation.Revit.Services
         /// writes (identity, entity, predefined type, object type, attribute overrides, classification code), where the element
         /// still has that value. Values filled in later (Fill In Parameters) stay. A single transaction.
         /// </summary>
-        public static ApplySummary Remove(Document document, PluginContext context, IReadOnlyList<ClassificationRow> rows, string parametersFile)
+        public static ApplySummary Remove(Document document, PluginContext context, IReadOnlyList<ClassificationRow> rows, string parametersFile) =>
+            Remove(document, context, rows, parametersFile, null);
+
+        /// <param name="changed">Receives the ids of the elements changed (none when the transaction was undone).</param>
+        private static ApplySummary Remove(Document document, PluginContext context, IReadOnlyList<ClassificationRow> rows, string parametersFile,
+            HashSet<long>? changed)
         {
             var summary = new ApplySummary();
             var writer = new ParameterWriter(document, parametersFile);
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: Remover classificação"));
             transaction.Start();
+            void Changed(ClassificationRow row)
+            {
+                summary.Applied++;
+                changed?.Add(row.Id.IdValue());
+            }
+
             var watch = TransactionResult.Watch(transaction);
             foreach (var row in rows)
             {
@@ -498,7 +501,7 @@ namespace BIMinFormation.Revit.Services
                 int cleared = element == null ? 0 : ClearRun(element);
                 if (element == null || specifications.Count == 0)
                 {
-                    if (cleared > 0) summary.Applied++;
+                    if (cleared > 0) Changed(row);
                     else summary.Unchanged++;
                     continue;
                 }
@@ -508,7 +511,7 @@ namespace BIMinFormation.Revit.Services
                     if (cleared > 0)
                     {
                         // a stair run whose entity was cleared (a specification by entity alone, e.g. every proxy, still saw it)
-                        summary.Applied++;
+                        Changed(row);
                         continue;
                     }
 
@@ -526,7 +529,7 @@ namespace BIMinFormation.Revit.Services
                         changes += writer.Clear(element, action, w => IdentityRequest(context, w));
                     }
 
-                    if (changes > 0) summary.Applied++; else summary.Unchanged++;
+                    if (changes > 0) Changed(row); else summary.Unchanged++;
                 }
                 catch (Exception ex)
                 {
@@ -542,6 +545,7 @@ namespace BIMinFormation.Revit.Services
                     summary.Failures.Insert(0, undone);
                     summary.Unchanged += summary.Applied;
                     summary.Applied = 0;
+                    changed?.Clear();
                 }
             }
             else
@@ -591,6 +595,120 @@ namespace BIMinFormation.Revit.Services
 
             return all.Concat(all.Select(a => a.AsUserDefined()).Where(a => !ReferenceEquals(a, action) && a.PredefinedType == "USERDEFINED"));
         }
+
+        /// <summary>
+        /// Clears parts of the classification of an element, whatever wrote them (report of 10/12/2026: an entity, predefined
+        /// type or code emptied in the Elements window stayed in the model): the entity (IfcExportAs) and predefined type of the
+        /// instance, and the ClassificationCode parameter that holds each system given ("" = the code without system).
+        /// <paramref name="codes"/> gives the system and the code shown. To be called inside a transaction. Returns how many
+        /// parameters were cleared; what an element of a model group cannot change goes to <paramref name="failures"/>.
+        /// </summary>
+        internal static int ClearParts(Element element, bool entity, bool predefined, IEnumerable<(string System, string Code)> codes,
+            List<string> failures)
+        {
+            int cleared = 0;
+            void Clear(Parameter? parameter)
+            {
+                if (parameter == null || parameter.IsReadOnly || parameter.StorageType != StorageType.String || string.IsNullOrEmpty(parameter.AsString())) return;
+                if (ParameterWriter.FixedInGroup(element, parameter))
+                {
+                    failures.Add(Tr.T("elemento de grupo: o Revit só muda ") + parameter.Definition.Name + Tr.T(" em Editar grupo (vale para todas as cópias)"));
+                    return;
+                }
+
+                parameter.Set("");
+                cleared++;
+            }
+
+            if (entity) Clear(element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_AS));
+            if (predefined) Clear(element.get_Parameter(BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE));
+            var slots = new[] { "ClassificationCode" }.Concat(Enumerable.Range(2, 9).Select(i => "ClassificationCode(" + i + ")")).ToList();
+            foreach (var (system, code) in codes)
+            {
+                string prefix = system.Length == 0 ? "" : "[" + system + "]";
+                foreach (string slot in slots)
+                {
+                    var parameter = element.LookupParameter(slot);
+                    string value = parameter?.AsString() ?? "";
+                    if (value.Length == 0) continue;
+                    if (prefix.Length > 0 ? value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) : value == code)
+                    {
+                        Clear(parameter);
+                    }
+                }
+            }
+
+            return cleared;
+        }
+
+        /// <summary>
+        /// Clears the property that decides an identity specification (e.g. MaisEngBIM.Sistema_Construtivo) in the plugin
+        /// parameter where the Classification writes it. To be called inside a transaction. Returns 1 when it was cleared.
+        /// </summary>
+        internal static int ClearIdentity(PluginContext context, Element element, string propertySet, string property, IEnumerable<Specification> specifications)
+        {
+            var write = specifications.SelectMany(s => ClassificationAction.For(s, context.Schema).Properties)
+                .FirstOrDefault(w => w.PropertySet == propertySet && w.Property == property);
+            var request = write == null ? null : IdentityRequest(context, write);
+            var parameter = request == null
+                ? element.LookupParameter(propertySet + "." + property)
+                : element.get_Parameter(request.Guid) ?? element.LookupParameter(request.Name);
+            if (parameter == null || parameter.IsReadOnly) return 0;
+            if (parameter.StorageType == StorageType.String)
+            {
+                if (string.IsNullOrEmpty(parameter.AsString())) return 0;
+                parameter.Set("");
+                return 1;
+            }
+
+            // an integer, real or yes/no identity (I.13 R2-14: only text was cleared)
+            if (!parameter.HasValue) return 0;
+            return parameter.ClearValue() ? 1 : 0;
+        }
+
+        /// <summary>
+        /// "Clear classification" of the Elements window (report of 10/12/2026): what the specifications recognized wrote
+        /// (<see cref="Remove"/>), and the entity, predefined type and classification codes of the instance, whatever wrote
+        /// them. One undo step.
+        /// </summary>
+        public static ApplySummary ClearAll(Document document, PluginContext context, IReadOnlyList<ClassificationRow> rows, string parametersFile)
+        {
+            using var group = new TransactionGroup(document, Tr.T("BIMinFormation: Limpar classificação"));
+            group.Start();
+            // each element counted once, whichever transaction cleared it; nothing from one that was undone (I.13 R2-14)
+            var changed = new HashSet<long>();
+            var summary = Remove(document, context, rows, parametersFile, changed);
+            using (var transaction = new Transaction(document, Tr.T("BIMinFormation: Limpar classificação")))
+            {
+                transaction.Start();
+                var watch = TransactionResult.Watch(transaction);
+                var second = new HashSet<long>();
+                foreach (var row in rows)
+                {
+                    var element = document.GetElement(row.Id);
+                    if (element == null) continue;
+                    var failures = new List<string>();
+                    if (ClearParts(element, true, true, row.Codes.Select(c => (c.Key, c.Value)), failures) > 0) second.Add(row.Id.IdValue());
+                    summary.Failures.AddRange(failures.Distinct().Select(f => row.ElementText + ": " + f));
+                }
+
+                if (second.Count > 0)
+                {
+                    string? undone = TransactionResult.Commit(transaction, watch);
+                    if (undone != null) summary.Failures.Insert(0, undone);
+                    else changed.UnionWith(second);
+                }
+                else
+                {
+                    transaction.RollBack();
+                }
+            }
+
+            summary.Applied = changed.Count;
+            summary.Unchanged = Math.Max(0, rows.Count - changed.Count);
+            group.Assimilate();
+            return summary;
+        }
     }
 
     /// <summary>Exporter override parameters (text), with a deterministic GUID.</summary>
@@ -598,6 +716,11 @@ namespace BIMinFormation.Revit.Services
     {
         public static ParameterRequest Request(string name) =>
             new ParameterRequest(name, SpecTypeId.String.Text,
+                Core.Fill.ParameterGuid.Create(Core.Fill.ParameterGuid.Namespace, "override:" + name), false);
+
+        /// <summary>Override parameter that is a length (<c>spec=length</c>, e.g. <c>IfcElevationWithFlooring</c>).</summary>
+        public static ParameterRequest LengthRequest(string name) =>
+            new ParameterRequest(name, SpecTypeId.Length,
                 Core.Fill.ParameterGuid.Create(Core.Fill.ParameterGuid.Namespace, "override:" + name), false);
 
         /// <summary>Override parameter of the type (e.g. <c>IfcElementType</c>, the name of the IFC type object).</summary>

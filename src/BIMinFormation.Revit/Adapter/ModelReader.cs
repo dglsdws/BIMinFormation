@@ -185,6 +185,19 @@ namespace BIMinFormation.Revit.Adapter
         private readonly ExportMapping? _mapping;
         private readonly IfcSchemaCatalog? _schema;
 
+        /// <summary>
+        /// The predefined type a door or window (family instance) without one goes out with: DOOR / WINDOW on its type
+        /// (revit-ifc Release_27.x.x, DoorWindowInfo.Initialize), only where the schema gives the entity a PredefinedType
+        /// (not IFC2X3); <c>null</c> otherwise. Also the empty predefined type simulated by the plan (I.13, R2-02).
+        /// </summary>
+        internal static string? DoorWindowDefault(IfcSchemaCatalog? schema, string? entity, bool familyInstance)
+        {
+            if (!familyInstance || entity == null || schema != null && schema.Attribute(entity, "PredefinedType") == null) return null;
+            if (string.Equals(entity, "IfcWindow", StringComparison.OrdinalIgnoreCase)) return "WINDOW";
+            if (string.Equals(entity, "IfcDoor", StringComparison.OrdinalIgnoreCase)) return "DOOR";
+            return null;
+        }
+
         /// <param name="dataTypeOf">
         /// IFC type the exporter will write <c>(set, property)</c> with (from the PropertySets file or the standard Pset);
         /// <c>null</c> lets the type come from the parameter spec.
@@ -375,14 +388,23 @@ namespace BIMinFormation.Revit.Adapter
             new FilteredElementCollector(document)
                 .WhereElementIsNotElementType()
                 .WhereElementIsViewIndependent()
-                .Where(e => e.Category != null && e.Category.CategoryType == CategoryType.Model
-                            && !ExcludedCategories.Contains(e.Category.Id.IdValue())
-                            && !(e is Level) && !(e is Grid) && !(e is ReferencePlane) && !(e is SketchBase)
-                            && !(e is InternalOrigin) && !(e is BasePoint)
-                            && !NotExported(e)
-                            && (e is Area area ? area.Area > 0 // no bounding box; an area not enclosed does not go out
-                                : e.get_BoundingBox(null) != null)) // no geometry: resources, settings, legends
+                .Where(IsModelPart)
                 .ToList();
+
+        /// <summary>
+        /// An element <see cref="ModelElements"/> reads (the same rule): a selection of a grid, a model line or a link does not
+        /// take the Data window to the Elements nor say "fora da lista" (I.13 R2-09).
+        /// </summary>
+        public static bool IsModelElement(Element element) => !(element is ElementType) && !element.ViewSpecific && IsModelPart(element);
+
+        private static bool IsModelPart(Element e) =>
+            e.Category != null && e.Category.CategoryType == CategoryType.Model
+            && !ExcludedCategories.Contains(e.Category.Id.IdValue())
+            && !(e is Level) && !(e is Grid) && !(e is ReferencePlane) && !(e is SketchBase)
+            && !(e is InternalOrigin) && !(e is BasePoint)
+            && !NotExported(e)
+            && (e is Area area ? area.Area > 0 // no bounding box; an area not enclosed does not go out
+                : e.get_BoundingBox(null) != null); // no geometry: resources, settings, legends
 
         /// <summary>
         /// A stair run goes out as an IfcStairFlight of its stair with only its classification code: the exporter takes none
@@ -596,6 +618,13 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             if (DropsPredefinedValue(entity, predefined, element is FamilyInstance)) predefined = null;
+            // a door or window without a predefined type goes out as DOOR / WINDOW on its type (revit-ifc Release_27.x.x,
+            // DoorWindowInfo.Initialize: exportType.GetPredefinedTypeOrDefault("DOOR") / ("WINDOW"); exported IFC of 09/12/2026:
+            // IFCWINDOWTYPE(...,.WINDOW.,...)), which the IDS reads: "Janela: Propriedades Base" (IFCWINDOW/WINDOW) applied in the
+            // IFC and not in the window
+            // only where the schema gives the entity a PredefinedType (not IFC2X3, report of 10/12/2026)
+            if (predefined == null || predefined == "NOTDEFINED") predefined = DoorWindowDefault(_schema, entity, element is FamilyInstance) ?? predefined;
+
             predefined = BasicWallPredefined(element, entity, predefined);
             string? objectType = Text(own, "IfcObjectType") ?? Text(typeIndex, "IfcObjectType[Type]");
             bool userDefined = predefined == "USERDEFINED";
@@ -617,14 +646,30 @@ namespace BIMinFormation.Revit.Adapter
                 : entity == "IfcSite" ? ProjectLevelGuid(element.Document, "IfcSite") : IfcGuid.For(element);
             if (exportedId != null) attributes["GlobalId"] = StateValue.Of(exportedId);
             watch.Stop();
-            foreach (var pair in new[] { ("Name", "IfcName"), ("Description", "IfcDescription"), ("ObjectType", "IfcObjectType"),
-                         ("Tag", "IfcTag"), ("LongName", "IfcLongName") })
+            // each attribute by its path in the paths file (AttributePaths): the override parameter of the entity, or the Revit
+            // field (IfcProject Name, LongName and Phase from Project Information, revit-ifc Release_27.x.x and the
+            // measurements of 2023 to 2027, MeasureSuite.ProjectInformation). IfcProject has no ObjectType override.
+            // Spatial elements (C2, revit-ifc Release_27.x.x): several parameters in the exporter's order and, empty, what it writes
+            // by itself (storey and room names, site "Default", building LongName = Name)
+            string pathEntity = entity ?? "IfcBuildingElementProxy";
+            foreach (string attribute in AttributePaths.All.Where(p => p.Kind is AttributePathKind.Override or AttributePathKind.BuiltIn)
+                         .Select(p => p.Attribute).Distinct())
             {
                 if (plainRun) break;
-                string? value = Text(own, pair.Item2) ?? Text(typeIndex, pair.Item2 + "[Type]");
+                var path = AttributePaths.Find(_schema, pathEntity, attribute, RevitYear);
+                if (path == null || path.Kind is not (AttributePathKind.Override or AttributePathKind.BuiltIn)) continue;
+                string? value = path.Kind == AttributePathKind.BuiltIn
+                    ? Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null
+                    : path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(typeIndex?.Get(p + "[Type]"), path)).FirstOrDefault(v => v != null);
+                value ??= Fallback(element, path, a => attributes.TryGetValue(a, out var known) && !known.IsEmpty ? known.ToString() : null);
                 if (value != null)
                 {
-                    attributes[pair.Item1] = StateValue.Of(value);
+                    // a length (IfcElevationWithFlooring) is a number in metres, as the IFC has it: a text failed the numeric
+                    // bounds of the .ids that the IFC meets (report of 10/12/2026)
+                    attributes[attribute] = path.Spec == "length"
+                                            && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double metres)
+                        ? StateValue.Of(metres)
+                        : StateValue.Of(value);
                 }
             }
 
@@ -734,7 +779,7 @@ namespace BIMinFormation.Revit.Adapter
         private static List<Level> StoryLevels(Document document) =>
             new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>()
                 .Where(l => l.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() != 0)
-                .OrderBy(l => l.Elevation).ToList();
+                .OrderBy(l => l.ProjectElevation).ToList();
 
         /// <summary>
         /// The storey the exporter places an element of this level in: the level itself when it is a building storey;
@@ -745,7 +790,7 @@ namespace BIMinFormation.Revit.Adapter
         {
             if (levelId == ElementId.InvalidElementId || !(document.GetElement(levelId) is Level level)) return null;
             if (level.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger() != 0) return level;
-            return stories.LastOrDefault(s => s.Elevation <= level.Elevation + 1e-6) ?? stories.FirstOrDefault();
+            return stories.LastOrDefault(s => s.ProjectElevation <= level.ProjectElevation + 1e-6) ?? stories.FirstOrDefault();
         }
 
         /// <summary>
@@ -1070,6 +1115,62 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             return result;
+        }
+
+        /// <summary>The Revit version of this build (the exporter in use), for the lines of the paths file.</summary>
+        public static int RevitYear => 2000 + typeof(Document).Assembly.GetName().Version!.Major;
+
+        /// <summary>
+        /// Value of a parameter of a path: text as is; a length (<c>spec=length</c>) in metres, as the IFC has it (the
+        /// exporter scales it to the IFC unit, metres in the plugin's export).
+        /// </summary>
+        private static string? PathText(Parameter? parameter, AttributePath path)
+        {
+            if (parameter == null || !parameter.HasValue) return null;
+            if (path.Spec == "length" && parameter.StorageType == StorageType.Double)
+            {
+                return UnitUtils.ConvertFromInternalUnits(parameter.AsDouble(), UnitTypeId.Meters).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return Text(parameter);
+        }
+
+        /// <summary>
+        /// The value of the attribute by its path, as the exporter writes it: the Revit field, or the first override
+        /// parameter with a value (instance, then type), or what the exporter writes with them empty (<see cref="Fallback"/>).
+        /// <paramref name="attribute"/> gives the value of another attribute (<c>attr:Name</c>).
+        /// </summary>
+        public static string? ValueOf(Element element, AttributePath path, Func<string, string?>? attribute = null)
+        {
+            string? value = path.Kind switch
+            {
+                AttributePathKind.BuiltIn => Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null,
+                AttributePathKind.Override => path.Parameters
+                    .Select(p => PathText(element.LookupParameter(p), path)
+                                 ?? PathText(element.Document.GetElement(element.GetTypeId())?.LookupParameter(p + "[Type]"), path))
+                    .FirstOrDefault(v => v != null),
+                _ => null,
+            };
+            return value ?? Fallback(element, path, attribute);
+        }
+
+        /// <summary>
+        /// What the exporter writes when the parameters of the path are empty (option <c>fallback</c> of the paths file):
+        /// a Revit field, the element name, another attribute or a fixed text; <c>null</c> = nothing.
+        /// </summary>
+        public static string? Fallback(Element element, AttributePath path, Func<string, string?>? attribute = null)
+        {
+            string? fallback = path.Fallback;
+            if (fallback == null) return null;
+            if (fallback.StartsWith("=", StringComparison.Ordinal)) return fallback.Substring(1);
+            if (fallback == "name") return string.IsNullOrWhiteSpace(element.Name) ? null : element.Name;
+            if (fallback.StartsWith("attr:", StringComparison.Ordinal))
+            {
+                string other = fallback.Substring(5);
+                return attribute?.Invoke(other);
+            }
+
+            return Enum.TryParse(fallback, out BuiltInParameter field) ? Text(element, field) : null;
         }
 
         internal static string? Text(Element element, BuiltInParameter id)

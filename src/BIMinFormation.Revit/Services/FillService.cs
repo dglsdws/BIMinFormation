@@ -28,11 +28,6 @@ namespace BIMinFormation.Revit.Services
                 ? Tr.T("Classificação") + " / " + (Requirement.Name ?? Tr.T("qualquer sistema"))
                 : Requirement.Name ?? Requirement.Key;
 
-        /// <summary>The label with the official Portuguese name of an IFC property (bSDD), in the Portuguese interface.</summary>
-        public string DisplayLabel => Requirement.Kind == FacetKind.Property
-            ? Requirement.PropertySet + " / " + BsddNames.WithName(Requirement.Name!, BsddNames.Property(Requirement.PropertySet, Requirement.Name, Uri))
-            : Label;
-
         /// <summary>Official Portuguese definition of an IFC property (bSDD), or <c>null</c>.</summary>
         public string? Definition => Requirement.Kind == FacetKind.Property
             ? BsddNames.Definition(Requirement.PropertySet, Requirement.Name, Uri)
@@ -60,11 +55,29 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Typed value (or proposed by the .ids); <c>null</c> = not edited.</summary>
         public string? Typed { get; set; }
 
+        /// <summary>
+        /// The user emptied a value the model has (plan, I.15 U1): Apply clears the parameter. An empty <see cref="Typed"/>
+        /// alone means "nothing typed" in the fill flows, so the clear is asked apart.
+        /// </summary>
+        public bool ClearRequested { get; set; }
+
         /// <summary>The typed value came from the .ids itself (single value): "automatic" status.</summary>
         public bool FromIds { get; set; }
 
         /// <summary>Parameter that receives the value, and whether it is on the type.</summary>
         public string? Parameter { get; set; }
+
+        /// <summary>
+        /// Revit field that receives the value instead of a parameter by name: IfcProject Name, LongName and Phase come from
+        /// Project Information (a <c>builtin</c> line of <see cref="AttributePaths"/>); <c>null</c> otherwise.
+        /// </summary>
+        public BuiltInParameter? BuiltIn { get; set; }
+
+        /// <summary>
+        /// The override parameter is a length (<c>spec=length</c> of the paths file, e.g. IfcElevationWithFlooring): created as
+        /// a length and written in metres, converted to Revit units (report of 10/12/2026).
+        /// </summary>
+        public bool LengthOverride { get; set; }
 
         public bool OnType { get; set; }
 
@@ -147,6 +160,13 @@ namespace BIMinFormation.Revit.Services
         public BIMinFormation.Core.Profile.ParameterMapping? Link { get; set; }
 
         /// <summary>
+        /// The property can take a link (I.14 R3-03, one rule for the window and for the reading): a set of the user, a
+        /// standard set with an installed parameter, or a quantity where the value given reaches the IFC. Elsewhere a link
+        /// would be saved in the profile and never read.
+        /// </summary>
+        public bool AcceptsLink { get; set; }
+
+        /// <summary>
         /// Revit parameter whose value the plugin copies to its own parameter (Revit 2027: the exporter would read a linked
         /// parameter on every entity of the set, see <see cref="ExportMapping"/>); <c>null</c> = not a copied link.
         /// </summary>
@@ -194,7 +214,7 @@ namespace BIMinFormation.Revit.Services
                 // the classification code is what the element is: chosen in the Classification (one column per system)
                 : Origin.Origin == ValueOrigin.ClassificationCode && !CodeInFill
                     ? (ModelValue == null || ModelValue.IsEmpty
-                        ? new CellResult(CellStatus.Pending, Tr.T("defina o código na Classificação (coluna ") + (ClassificationSystem ?? Tr.T("do sistema")) + ")")
+                        ? new CellResult(CellStatus.Pending, Tr.T("defina o código na Classificação, no alto da janela Elementos (") + (ClassificationSystem ?? Tr.T("do sistema")) + ")")
                         : FillCell.Evaluate(Requirement, Origin.Origin, ModelValue, null, DataType, Choices, Positive))
                 : !IsWritable && Origin.Origin != ValueOrigin.ExporterQuantity && Origin.Origin != ValueOrigin.NotExportable
                     ? new CellResult(CellStatus.Manual, Origin.Detail)
@@ -252,6 +272,7 @@ namespace BIMinFormation.Revit.Services
             get
             {
                 if (Requirement.DataType != null) return Requirement.DataType;
+                if (LengthOverride) return "IFCLENGTHMEASURE";
                 string? standard = Origin.Parameter?.IfcType;
                 return standard != null && standard.StartsWith("Ifc", StringComparison.OrdinalIgnoreCase)
                     ? standard.ToUpperInvariant()
@@ -290,7 +311,8 @@ namespace BIMinFormation.Revit.Services
                 case CellStatus.Invalid: return Tr.T("inválido");
                 case CellStatus.NotExportable: return Tr.T("não exportável");
                 case CellStatus.Prohibited: return Tr.T("proibido");
-                default: return Tr.T("manual");
+                // only checked in the modeling or in the IFC: the word of the Pre-validation (plan, I.10 F2)
+                default: return Tr.T("a conferir");
             }
         }
 
@@ -328,13 +350,13 @@ namespace BIMinFormation.Revit.Services
             }
         }
 
-        public bool IsBoolean => IfcDataTypes.Classify(DataType) == IfcValueKind.Boolean;
-
         /// <summary>Typed value, or the model value; a cell linked to Revit always shows the linked value.</summary>
         public string ValueText => (Linked ? null : Typed) ?? (ModelValue == null || ModelValue.IsEmpty ? ExporterValue ?? ExporterWrites ?? "" : ModelValue.ToString());
 
         public bool ToWrite()
         {
+            // a linked cell is not cleared here: the link decides the value (the window locks the line; this is the defence)
+            if (ClearRequested) return IsWritable && !Linked && CopyFrom == null;
             if (!IsWritable || Typed == null || Typed.Length == 0) return false;
             var status = Evaluate().Status;
             return status == CellStatus.Changed;
@@ -403,6 +425,10 @@ namespace BIMinFormation.Revit.Services
     public sealed class FillSummary
     {
         public int Written { get; set; }
+
+        /// <summary>Values emptied on request (plan, I.15 U1), counted apart from <see cref="Written"/>.</summary>
+        public int Cleared { get; set; }
+
         public int AlreadyCorrect { get; set; }
         public int Pending { get; set; }
         public int Invalid { get; set; }
@@ -462,36 +488,89 @@ namespace BIMinFormation.Revit.Services
                 rows.Add(row);
             }
 
-            // project, building and site: written to the Project Information parameters, which the exporter reads for them
-            var project = document.ProjectInformation;
-            if (project != null)
-            {
-                string id = project.Id.IdValue().ToString();
-                foreach (var (stateId, name) in new[]
-                         {
-                             (id + ModelReader.ProjectSuffix, Tr.T("Projeto")), (id, Tr.T("Edifício")), (id + ModelReader.SiteSuffix, Tr.T("Terreno")),
-                         })
-                {
-                    var state = model.Find(stateId);
-                    if (state == null) continue;
-                    var recognition = recognizer.Recognize(state, model);
-                    if (recognition.Specifications.Count == 0) continue;
-                    var row = new FillElementRow
-                    {
-                        Id = project.Id,
-                        Order = order++,
-                        Name = name,
-                        Category = project.Category?.Name ?? "",
-                        Specifications = recognition.Specifications.ToList(),
-                        Snapshot = snapshot,
-                        State = state,
-                    };
-                    row.Cells = Cells(project, state, recognition.Specifications, context, row.Notes);
-                    rows.Add(row);
-                }
-            }
-
+            AddProjectLevel(document, context, snapshot, rows, order, null, false);
             return rows;
+        }
+
+        /// <summary>
+        /// The IfcProject row (Project window): the specifications that apply to it and their requirements, also when none
+        /// applies (no cells); <c>null</c> without Project Information.
+        /// </summary>
+        public static FillElementRow? BuildProjectRow(Document document, PluginContext context) =>
+            BuildProjectLevelRow(document, context, ModelReader.ProjectSuffix);
+
+        /// <summary>
+        /// The row of a project-level entity read from Project Information: <see cref="ModelReader.ProjectSuffix"/> (IfcProject),
+        /// <c>""</c> (IfcBuilding) or <see cref="ModelReader.SiteSuffix"/> (IfcSite), also when no specification applies.
+        /// </summary>
+        public static FillElementRow? BuildProjectLevelRow(Document document, PluginContext context, string suffix)
+        {
+            var snapshot = new FillSnapshot(ModelCache.Read(document, context), context.Library.Specifications);
+            var rows = new List<FillElementRow>();
+            AddProjectLevel(document, context, snapshot, rows, 0, suffix, true);
+            return rows.FirstOrDefault();
+        }
+
+        /// <summary>
+        /// The row of one element of the model (a storey, a space…) as in <see cref="BuildRows"/>; <c>null</c> when the
+        /// element is not read (e.g. a level without elements, which the exporter does not write in every version).
+        /// </summary>
+        public static FillElementRow? BuildRow(Document document, PluginContext context, Element element)
+        {
+            var model = ModelCache.Read(document, context);
+            var state = model.Find(element.Id.IdValue().ToString());
+            if (state == null) return null;
+            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var recognition = snapshot.Recognizer.Recognize(state, model);
+            var row = new FillElementRow
+            {
+                Id = element.Id,
+                GroupId = element.GroupId,
+                Name = element.Name,
+                Category = element.Category?.Name ?? "",
+                Specifications = recognition.Specifications.ToList(),
+                Snapshot = snapshot,
+                State = state,
+            };
+            if (recognition.Specifications.Count > 0) row.Cells = Cells(element, state, recognition.Specifications, context, row.Notes);
+            return row;
+        }
+
+        /// <summary>
+        /// Project, building and site: written to the Project Information parameters, which the exporter reads for them.
+        /// <paramref name="only"/> keeps one of them (its state id suffix); <paramref name="keepEmpty"/> keeps a row without
+        /// specifications.
+        /// </summary>
+        private static void AddProjectLevel(Document document, PluginContext context, FillSnapshot snapshot, List<FillElementRow> rows,
+            int order, string? only, bool keepEmpty)
+        {
+            var project = document.ProjectInformation;
+            if (project == null) return;
+            var model = snapshot.Model;
+            string id = project.Id.IdValue().ToString();
+            foreach (var (suffix, name) in new[]
+                     {
+                         (ModelReader.ProjectSuffix, Tr.T("Projeto")), ("", Tr.T("Edifício")), (ModelReader.SiteSuffix, Tr.T("Terreno")),
+                     })
+            {
+                if (only != null && suffix != only) continue;
+                var state = model.Find(id + suffix);
+                if (state == null) continue;
+                var recognition = snapshot.Recognizer.Recognize(state, model);
+                if (recognition.Specifications.Count == 0 && !keepEmpty) continue;
+                var row = new FillElementRow
+                {
+                    Id = project.Id,
+                    Order = order++,
+                    Name = name,
+                    Category = project.Category?.Name ?? "",
+                    Specifications = recognition.Specifications.ToList(),
+                    Snapshot = snapshot,
+                    State = state,
+                };
+                if (recognition.Specifications.Count > 0) row.Cells = Cells(project, state, recognition.Specifications, context, row.Notes);
+                rows.Add(row);
+            }
         }
 
         /// <summary>
@@ -534,14 +613,65 @@ namespace BIMinFormation.Revit.Services
             return true;
         }
 
+        /// <summary>
+        /// The row planned again as if the values given were in the model (the properties a specification applies by, and the
+        /// entity and predefined type of an identity chosen): the Elements window shows the requirements of the specification
+        /// chosen before Apply (report of 10/12/2026, improvement 2: Alvenaria → Drywall showed Tipo_Placa only after Apply).
+        /// Nothing is written; the cells read the element as it is in the model. <c>null</c> when the specifications are the
+        /// ones of <paramref name="row"/>.
+        /// </summary>
+        internal static FillElementRow? PlanWith(Document document, PluginContext context, FillElementRow row,
+            IReadOnlyList<(string Set, string Property, string Value, string? DataType)> values, string? entity, string? predefined,
+            bool userDefined = false, bool always = false, bool clearPredefined = false)
+        {
+            if (row.Snapshot == null || row.State == null) return null;
+            var state = WithValues(row.State, values, entity, predefined, userDefined, clearPredefined);
+            var specifications = row.Snapshot.Recognizer.Recognize(state, row.Snapshot.Model).Specifications.ToList();
+            // always: the entity or predefined type on screen changed (plan, I.11 F8): the fields change even with the same
+            // specifications (the attributes of the entity, the standard sets that apply)
+            if (!always && specifications.Count == row.Specifications.Count && specifications.All(row.Specifications.Contains)) return null;
+
+            var element = document.GetElement(row.Id);
+            if (element == null) return null;
+            var notes = new List<string>();
+            // the cells test the entity and predefined type on screen (the standard sets that apply, the mapping, the attribute
+            // paths: IfcWall → IfcDoor marked Pset_DoorCommon "not written", I.13 R2-01); the properties, attributes and
+            // classifications stay those of the model (the typed values are edits to write, not model values)
+            var cellState = WithValues(row.State, Array.Empty<(string, string, string, string?)>(), entity, predefined, userDefined, clearPredefined);
+            var cells = specifications.Count == 0 ? new List<FillCellModel>() : Cells(element, cellState, specifications, context, notes);
+            return new FillElementRow
+            {
+                Id = row.Id,
+                GroupId = row.GroupId,
+                Order = row.Order,
+                Name = row.Name,
+                Category = row.Category,
+                Specifications = specifications,
+                Cells = cells,
+                Notes = notes,
+                Snapshot = row.Snapshot,
+                State = row.State,
+            };
+        }
+
         /// <summary>The element with the typed values of the condition properties, as the recognition would read them.</summary>
-        private static ElementState WithTyped(ElementState state, IReadOnlyList<FillCellModel> typed)
+        private static ElementState WithTyped(ElementState state, IReadOnlyList<FillCellModel> typed) =>
+            WithValues(state, typed.Select(c => (c.Requirement.PropertySet!, c.Requirement.Name!, c.Typed!, c.DataType)).ToList(), null, null);
+
+        /// <summary>
+        /// The element with the values given (property set, property, text; an empty text = no value) and, when given, another
+        /// entity (as in the schema) and predefined type, as the recognition would read them. The predefined type is the
+        /// effective one (for USERDEFINED, the object type, with <paramref name="userDefined"/>). With
+        /// <paramref name="clearPredefined"/> the predefined type is <paramref name="predefined"/> even when <c>null</c> (the box
+        /// emptied, or another entity without one: the type of before does not leak, I.13 R2-02).
+        /// </summary>
+        private static ElementState WithValues(ElementState state, IReadOnlyList<(string Set, string Property, string Value, string? DataType)> given,
+            string? entity, string? predefined, bool userDefined = false, bool clearPredefined = false)
         {
             var sets = state.PropertySets.ToDictionary(p => p.Name, p => p.Properties.ToList(), StringComparer.Ordinal);
             var order = state.PropertySets.Select(p => p.Name).ToList();
-            foreach (var cell in typed)
+            foreach (var (set, name, text, givenType) in given)
             {
-                string set = cell.Requirement.PropertySet!, name = cell.Requirement.Name!;
                 if (!sets.TryGetValue(set, out var properties))
                 {
                     sets[set] = properties = new List<PropertyState>();
@@ -550,14 +680,16 @@ namespace BIMinFormation.Revit.Services
 
                 int index = properties.FindIndex(p => p.Name == name);
                 var old = index >= 0 ? properties[index] : null;
-                string? dataType = old?.DataType ?? cell.DataType;
-                var values = cell.Typed!.Length == 0 ? new List<StateValue>() : new List<StateValue> { TypedValue(cell.Typed, dataType) };
+                string? dataType = old?.DataType ?? givenType;
+                var values = text.Length == 0 ? new List<StateValue>() : new List<StateValue> { TypedValue(text, dataType) };
                 var property = new PropertyState(name, old?.Kind ?? PropertyKind.Single, dataType, values, old?.Source ?? PropertySource.Occurrence);
                 if (index >= 0) properties[index] = property;
                 else properties.Add(property);
             }
 
-            return new ElementState(state.Id, state.Entity, state.TypeEntity, state.PredefinedType, state.IsUserDefined, state.Attributes,
+            return new ElementState(state.Id, entity?.ToUpperInvariant() ?? state.Entity, state.TypeEntity,
+                clearPredefined ? predefined : predefined ?? state.PredefinedType,
+                clearPredefined ? predefined != null && userDefined : predefined != null ? userDefined : state.IsUserDefined, state.Attributes,
                 order.Select(n => new PropertySetState(n, sets[n])).ToList(), state.Classifications, state.Material, state.Relations);
         }
 
@@ -625,6 +757,7 @@ namespace BIMinFormation.Revit.Services
                         // the exporter writes the standard set of that name here: no user set with the same name (openBIM)
                         if (mapped == null && other == null) cell.NotWritten = context.Mapping.SameNameReason(state.Entity, requirement.PropertySet!);
 
+                        cell.AcceptsLink = true;
                         cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name));
                         if (cell.Link != null && !cell.Link.IsDerived && mapped?.ParameterGuid != null)
                         {
@@ -648,7 +781,16 @@ namespace BIMinFormation.Revit.Services
 
                         // a Qto with an installed parameter: empty, the exporter calculates; with a value, the exporter writes it
                         cell.Parameter = requirement.PropertySet + "." + requirement.Name + (cell.OnType ? "[Type]" : "");
-                        if (origin.Origin == ValueOrigin.StandardParameter) cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!);
+                        if (origin.Origin == ValueOrigin.StandardParameter)
+                        {
+                            cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!);
+                            // a link (I.10 F3) is copied to the standard parameter the exporter reads (I.14 R3-03: it was
+                            // saved in the profile and never read)
+                            cell.AcceptsLink = true;
+                            cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name));
+                            if (cell.Link != null && !cell.Link.IsDerived) cell.CopyFrom = cell.Link.Parameter;
+                        }
+
                         if (origin.Origin == ValueOrigin.ExporterQuantity)
                         {
                             cell.NotWritten ??= context.DroppedWeight(state.Entity, requirement.PropertySet!, requirement.Name!);
@@ -660,6 +802,7 @@ namespace BIMinFormation.Revit.Services
                             else if (exported) cell.ExporterCalculates = false; // the element came out in the last check without it
 
                             // a link (Revit parameter or calculated weight) is copied to the Qto parameter, which the exporter reads
+                            cell.AcceptsLink = cell.QuantityValuesAccepted;
                             cell.Link = cell.QuantityValuesAccepted
                                 ? context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name))
                                 : null;
@@ -672,18 +815,38 @@ namespace BIMinFormation.Revit.Services
                     // the code of the system the IDS asks for (any system when it does not say), in the ClassificationCode
                     // parameter where it already is, or in the first free one (the exporter reads ClassificationCode(2)… too)
                     cell.ClassificationSystem = requirement.Name;
-                    cell.CodeInFill = element is ProjectInfo; // project, building and site have no row in the Classification
+                    // project, building, site, storeys and spaces have no classification box of their own (only the Elements
+                    // window has): the code is a line of the fields (report of 10/12/2026: no window could fill it on storeys and spaces)
+                    cell.CodeInFill = element is ProjectInfo || element is Level || element is SpatialElement;
                     var current = state.Classifications.FirstOrDefault(c => requirement.Name == null
                                                                             || string.Equals(c.System, requirement.Name, StringComparison.OrdinalIgnoreCase));
                     string? code = current?.Values.FirstOrDefault();
                     cell.ModelValue = code == null ? null : StateValue.Of(code);
                     cell.Parameter = ParameterWriter.ClassificationSlot(element, requirement.Name);
                 }
-                else if (requirement.Name != null && ValueOrigins.AttributeOverrides.TryGetValue(requirement.Name, out var overrideName))
+                else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
+                         && AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year) is
+                             { Kind: AttributePathKind.BuiltIn, Detail: { } builtIn }
+                         && Enum.TryParse(builtIn, out BuiltInParameter field))
                 {
+                    // a Revit field the exporter reads (IfcProject Name, LongName and Phase from Project Information)
                     state.Attributes.TryGetValue(requirement.Name, out var attribute);
-                    // the value the exporter writes by itself is not a value of the parameter
-                    string? byExporter = ModelReader.ExporterAttribute(element, requirement.Name);
+                    cell.ModelValue = attribute;
+                    cell.BuiltIn = field;
+                    cell.Parameter = element.get_Parameter(field)?.Definition.Name ?? field.ToString();
+                    cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("Informações do projeto: ") + cell.Parameter);
+                }
+                else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
+                         && AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year) is
+                             { Kind: AttributePathKind.Override, Spec: null or "length", Detail: { } overrideName } overridePath)
+                {
+                    cell.LengthOverride = overridePath.Spec == "length";
+                    state.Attributes.TryGetValue(requirement.Name, out var attribute);
+                    // the value the exporter writes by itself is not a value of the parameter (also the fallback of the path: the
+                    // storey and room names, the site "Default", the building LongName)
+                    string? byExporter = ModelReader.ExporterAttribute(element, requirement.Name)
+                                         ?? ModelReader.Fallback(element, overridePath,
+                                             a => state.Attributes.TryGetValue(a, out var other) && !other.IsEmpty ? other.ToString() : null);
                     if (byExporter != null && (attribute == null || attribute.IsEmpty || attribute.ToString() == byExporter))
                     {
                         cell.ExporterWrites = byExporter;
@@ -692,6 +855,8 @@ namespace BIMinFormation.Revit.Services
 
                     cell.ModelValue = attribute;
                     cell.Parameter = overrideName;
+                    // the parameter of this entity (SiteName on the site, IfcName on a storey): the facet alone only knows the generic one
+                    cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("parâmetro ") + string.Join(Tr.T(" ou "), overridePath.Parameters));
                 }
 
                 // the group lock first: the proposals below are only for writable cells (a value proposed in a locked cell was
@@ -799,11 +964,11 @@ namespace BIMinFormation.Revit.Services
             {
                 // a measure of each element: the type would give every element the same one
                 return Tr.T("elemento do grupo ") + group + Tr.T(": o exportador não calculou esta quantidade para ele, e o Revit não deixa ")
-                       + Tr.T("informá-la em cada cópia do grupo. Use \"Desagrupar...\" (embaixo) ou informe em Editar grupo");
+                       + Tr.T("informá-la em cada cópia do grupo. Use \"Desagrupar...\" na janela Elementos ou informe em Editar grupo");
             }
 
             return Tr.T("elemento do grupo ") + group + Tr.T(": o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não ")
-                   + Tr.T("ter valor próprio em cada cópia do grupo. Use \"Desagrupar...\" (embaixo) ou preencha em Editar grupo ")
+                   + Tr.T("ter valor próprio em cada cópia do grupo. Use \"Desagrupar...\" na janela Elementos ou preencha em Editar grupo ")
                    + Tr.T("(vale para todas as cópias)");
         }
 
@@ -898,13 +1063,14 @@ namespace BIMinFormation.Revit.Services
             }
 
             var writer = new ParameterWriter(document, parametersFile);
-            using var transaction = new Transaction(document, Tr.T("BIMinFormation: Preencher Parâmetros"));
+            using var transaction = new Transaction(document, Tr.T("BIMinFormation: valores das fichas"));
             transaction.Start();
             var watch = TransactionResult.Watch(transaction);
 
             // 1. definitions and bindings, with the union of the batch categories
             var requests = new Dictionary<string, ParameterRequest>(StringComparer.Ordinal);
-            foreach (var group in cells.GroupBy(c => c.Parameter!))
+            // (a parameter is never created only to stay empty)
+            foreach (var group in cells.Where(c => c.BuiltIn == null && !c.ClearRequested).GroupBy(c => c.Parameter!))
             {
                 var first = group.First();
                 var categories = group.Select(c => document.GetElement(c.ElementId)?.Category).Where(c => c != null).Cast<Category>()
@@ -931,7 +1097,20 @@ namespace BIMinFormation.Revit.Services
                 Element target = cell.OnType ? document.GetElement(element.GetTypeId()) ?? element : element;
                 try
                 {
-                    int changed = requests.TryGetValue(cell.Parameter!, out var request)
+                    if (cell.ClearRequested)
+                    {
+                        var parameter = cell.BuiltIn is { } builtIn ? target.get_Parameter(builtIn) : ModelReader.Lookup(target, cell.Parameter!);
+                        if (parameter != null && parameter.StorageType == StorageType.String && cell.BuiltIn == null)
+                        {
+                            ParameterWriter.AllowValueInGroup(target, parameter, cell.Parameter!);
+                        }
+
+                        if (FieldService.Clear(parameter) > 0) summary.Cleared++; else summary.AlreadyCorrect++;
+                        continue;
+                    }
+
+                    int changed = cell.BuiltIn is { } field ? SetField(target, field, Normalize(cell))
+                        : requests.TryGetValue(cell.Parameter!, out var request)
                         ? writer.Set(target, request, Normalize(cell))
                         : writer.Set(target, cell.Parameter!, Normalize(cell));
                     if (changed > 0) summary.Written++; else summary.AlreadyCorrect++;
@@ -943,13 +1122,14 @@ namespace BIMinFormation.Revit.Services
             }
 
             // 3. commit if anything changed
-            if (summary.Written > 0)
+            if (summary.Written + summary.Cleared > 0)
             {
                 string? undone = TransactionResult.Commit(transaction, watch);
                 if (undone != null)
                 {
                     summary.Failures.Insert(0, undone);
                     summary.Written = 0;
+                    summary.Cleared = 0;
                 }
             }
             else
@@ -958,6 +1138,15 @@ namespace BIMinFormation.Revit.Services
             }
 
             return summary;
+        }
+
+        /// <summary>Writes a text field of Revit (Project Information); 1 when it changed.</summary>
+        private static int SetField(Element element, BuiltInParameter field, string value)
+        {
+            var parameter = element.get_Parameter(field) ?? throw new InvalidOperationException(Tr.T("campo do Revit não encontrado: ") + field);
+            if ((parameter.AsString() ?? "") == value) return 0;
+            if (parameter.IsReadOnly || !parameter.Set(value)) throw new InvalidOperationException(Tr.T("o Revit não aceitou o valor em ") + parameter.Definition.Name);
+            return 1;
         }
 
         private static ParameterRequest? Request(FillCellModel cell, PluginContext context)
@@ -979,6 +1168,7 @@ namespace BIMinFormation.Revit.Services
                     return PluginContext.Installed.Request(cell.Parameter!)
                            ?? throw new InvalidOperationException(Tr.T("parâmetro padrão não instalado: ") + cell.Parameter);
                 case ValueOrigin.AttributeOverride:
+                    return cell.LengthOverride ? Overrides.LengthRequest(cell.Parameter!) : Overrides.Request(cell.Parameter!);
                 case ValueOrigin.ClassificationCode:
                     return Overrides.Request(cell.Parameter!);
                 default:

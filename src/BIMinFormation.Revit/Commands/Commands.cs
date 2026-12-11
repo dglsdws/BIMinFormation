@@ -39,6 +39,21 @@ namespace BIMinFormation.Revit.Commands
         /// <summary>The queue must be created in a valid API context: the first command creates it.</summary>
         public static RevitQueue Queue => _queue ??= new RevitQueue();
 
+        /// <summary>
+        /// The window of this kind already open for the active document, brought to the front (one per document; plan,
+        /// I.10 F1); <c>null</c> when there is none.
+        /// </summary>
+        public static T? Front<T>(UIApplication application) where T : SyncedForm
+        {
+            var document = application.ActiveUIDocument?.Document;
+            if (document == null) return null;
+            var open = SyncedForm.OpenFor<T>(document);
+            if (open == null) return null;
+            if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+            open.Activate();
+            return open;
+        }
+
         public static PluginContext? Context(UIApplication application)
         {
             var document = application.ActiveUIDocument?.Document;
@@ -76,63 +91,77 @@ namespace BIMinFormation.Revit.Commands
         }
     }
 
-    [Transaction(TransactionMode.Manual)]
-    public sealed class ClassificationCommand : IExternalCommand
+    /// <summary>
+    /// The Data window (plan, I.11 F6): one window per document with the tabs Project, Spatial Elements and Elements. A
+    /// button opens it on its tab (the Data button, on the last tab used); with the window open, it comes to the front on
+    /// that tab.
+    /// </summary>
+    internal static class DataWindow
     {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        public static Result Open(ExternalCommandData commandData, ref string message, DataTab? asked)
         {
             try
             {
-                if (ClassificationForm.Current != null)
+                var application = commandData.Application;
+                var uiDocument = application.ActiveUIDocument;
+                var tab = asked ?? (Enum.TryParse(PluginSettings.Load().DataTab, out DataTab last) ? last : DataTab.Project);
+                if (Commanding.Front<IfcDataForm>(application) is { } open)
                 {
-                    ClassificationForm.Current.Activate();
+                    // already open: the tab asked; the Elements follow what is selected in Revit now
+                    open.ShowTab(tab, tab == DataTab.Elements && asked != null ? uiDocument?.Selection.GetElementIds() : null);
                     return Result.Succeeded;
                 }
 
-                var context = Commanding.Context(commandData.Application);
+                var context = Commanding.Context(application);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
-                var rows = ClassificationService.BuildRows(commandData.Application.ActiveUIDocument.Document, context);
-                new ClassificationForm(commandData.Application, commandData.Application.ActiveUIDocument.Document, Commanding.Queue, context, rows).ShowNonModal();
+                var document = uiDocument!.Document;
+                context = SpecificationUse.Refresh(document, context); // the mapping of the specifications in use, as Export
+                string parameters = string.IsNullOrEmpty(context.Profile.ParametersFile) ? ParameterWriter.DefaultParametersFile : context.Profile.ParametersFile!;
+                // modeless (plan, I.10 F1): the view stays usable; Apply writes through the Revit queue. With elements
+                // selected in Revit, the Elements open only with them.
+                new IfcDataForm(application, document, Commanding.Queue, context, parameters,
+                    ElementService.ExpandGroups(document, uiDocument.Selection.GetElementIds()), tab).ShowNonModal();
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                Log.Error("Classification", ex);
+                Log.Error("Data", ex);
                 message = ex.Message;
                 return Result.Failed;
             }
         }
     }
 
+    /// <summary>Data button: the Data window on the last tab used.</summary>
     [Transaction(TransactionMode.Manual)]
-    public sealed class FillCommand : IExternalCommand
+    public sealed class DataCommand : IExternalCommand
     {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            try
-            {
-                if (FillForm.Current != null)
-                {
-                    FillForm.Current.Activate();
-                    return Result.Succeeded;
-                }
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            DataWindow.Open(commandData, ref message, null);
+    }
 
-                var context = Commanding.Context(commandData.Application);
-                if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
-                // the mapping of the specifications in use (on a new model the list did not exist and the mapping took the whole
-                // folder: type conflicts with specifications no element uses, Snowdon Towers sample)
-                context = SpecificationUse.Refresh(commandData.Application.ActiveUIDocument.Document, context);
-                var rows = FillService.BuildRows(commandData.Application.ActiveUIDocument.Document, context);
-                new FillForm(commandData.Application, commandData.Application.ActiveUIDocument.Document, Commanding.Queue, context, rows).ShowNonModal();
-                return Result.Succeeded;
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Fill In Parameters", ex);
-                message = ex.Message;
-                return Result.Failed;
-            }
-        }
+    /// <summary>Project (IfcProject): its attributes and what the .ids ask of it, written to Project Information.</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ProjectCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            DataWindow.Open(commandData, ref message, DataTab.Project);
+    }
+
+    /// <summary>Spatial Elements (IfcSpatialElement): site, building, storeys and spaces, and what the .ids ask of each.</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class SpatialCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            DataWindow.Open(commandData, ref message, DataTab.Spatial);
+    }
+
+    /// <summary>Elements (IfcElement): the classification and the fields of each element, and what the .ids ask of it.</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ElementsCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
+            DataWindow.Open(commandData, ref message, DataTab.Elements);
     }
 
     /// <summary>Pre-validation: the specifications checked on the model before exporting, in a modeless window.</summary>
@@ -153,7 +182,7 @@ namespace BIMinFormation.Revit.Commands
                 var context = Commanding.Context(commandData.Application);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
                 var document = commandData.Application.ActiveUIDocument.Document;
-                context = SpecificationUse.Refresh(document, context); // the mapping of the specifications in use, as Fill and Export
+                context = SpecificationUse.Refresh(document, context); // the mapping of the specifications in use, as Export
                 var result = PrevalidationService.Run(document, context);
                 new PrevalidationForm(commandData.Application, document, Commanding.Queue, context, result).ShowNonModal();
                 return Result.Succeeded;
@@ -336,12 +365,20 @@ namespace BIMinFormation.Revit.Commands
         internal static bool Edit(UIApplication application)
         {
             var document = application.ActiveUIDocument.Document;
-            using var form = new SettingsForm(PluginContext.LoadProfile(document), RuntimeExporter.Current, PluginSettings.Load().Language);
-            if (form.ShowDialog(new RevitWindow(application.MainWindowHandle)) != DialogResult.OK)
+            using var form = new SettingsForm(PluginContext.LoadProfile(document), RuntimeExporter.Current, PluginSettings.Load().Language, PluginSettings.Load().ShowNotExported,
+                PluginSettings.Load().Theme);
+            while (true)
             {
-                if (form.CleanupRequested) Cleanup(application);
-                if (form.PropertySetsFileRequested) PropertySetsFileCommand.Save(application);
-                return false;
+                if (form.ShowDialog(new RevitWindow(application.MainWindowHandle)) != DialogResult.OK)
+                {
+                    if (form.CleanupRequested) Cleanup(application);
+                    if (form.PropertySetsFileRequested) PropertySetsFileCommand.Save(application);
+                    return false;
+                }
+
+                // values typed in a window open for the document: asked before it is rebuilt; No goes back to the Settings
+                // without saving (I.13 R2-03)
+                if (SyncedForm.CanChangeSettingsFor(document)) break;
             }
 
             using (var transaction = new Transaction(document, Tr.T("BIMinFormation: perfil do projeto")))
@@ -353,12 +390,25 @@ namespace BIMinFormation.Revit.Commands
 
             var settings = PluginSettings.Load();
             settings.IdsFolder = form.Profile.IdsFolder;
+            settings.IdsFile = form.Profile.IdsFiles.Count == 1 ? form.Profile.IdsFiles[0] : null;
             settings.Language = form.LanguageChoice;
+            settings.ShowNotExported = form.ShowNotExported; // windows opened later
+            settings.Theme = form.ThemeChoice;
             App.ApplyLanguage(settings.Language); // ribbon already in the new language; windows opened later too
             settings.Save();
+            UI.UiKit.ThemeChanged(); // the windows open take the theme chosen at once (plan, I.15 U6)
             Log.Info("Project profile saved: " + form.Profile.ToJson());
-            ClassificationForm.Current?.RequestRebuild();
-            FillForm.Current?.RequestRebuild();
+
+            // the windows open for the document take the new .ids, schema, settings and language (I.13 R2-03)
+            try
+            {
+                if (PluginContext.Create(document, out _) is { } context) SyncedForm.SettingsChangedFor(document, SpecificationUse.Refresh(document, context));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Settings: open windows", ex);
+            }
+
             return true;
         }
     }

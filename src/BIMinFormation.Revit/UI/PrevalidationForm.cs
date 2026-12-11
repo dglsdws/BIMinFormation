@@ -42,11 +42,7 @@ namespace BIMinFormation.Revit.UI
         internal string DetailText => _detail.Text;
         private readonly CheckBox _onlyWithElements = new CheckBox { Text = Tr.T("Só fichas com elementos"), AutoSize = true, Checked = true };
         private readonly CheckBox _colorView = new CheckBox { Text = Tr.T("Colorir a vista ativa"), AutoSize = true, Padding = UiKit.Px(16, 0, 0, 0) };
-        private static Label Legend(string text, Adapter.ViewColor color)
-        {
-            var c = Adapter.ViewColors.ColorOf(color);
-            return new Label { Text = "■ " + text, AutoSize = true, Padding = UiKit.Px(8, 3, 0, 0), ForeColor = Color.FromArgb(c.Red, c.Green, c.Blue) };
-        }
+        private static Label Legend(string text, Adapter.ViewColor color) => StatusStyle.LegendMark(text, color);
         private readonly Adapter.ViewColors _colors = new Adapter.ViewColors();
 
         /// <summary>Colors applied by the window (tests).</summary>
@@ -451,7 +447,7 @@ namespace BIMinFormation.Revit.UI
                 bool pass = requirement.Status == CheckStatus.Pass, fail = requirement.Status == CheckStatus.Fail;
                 _detail.SelectionColor = pass ? UiKit.Done : fail ? UiKit.Pending : requirement.ByExporter ? UiKit.Muted : UiKit.Warning;
                 _detail.AppendText(pass ? "✓ " : fail ? "✗ " : "? ");
-                _detail.SelectionColor = SystemColors.ControlText;
+                _detail.SelectionColor = UiKit.Theme.Text;
                 // the official Portuguese name of an IFC property (bSDD) after the IFC one
                 string? name = requirement.Facet is PropertyFacet { PropertySet: SimpleValue set, BaseName: SimpleValue property } facet
                     ? BsddNames.Property(set.Text, property.Text, facet.Uri)

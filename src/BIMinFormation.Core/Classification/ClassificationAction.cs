@@ -200,11 +200,11 @@ namespace BIMinFormation.Core.Classification
                         }
                         else if (p.Value != null)
                         {
-                            problems.Add(Tr.T("O applicability pede ") + pset.Text + "." + name.Text + Tr.T(" por restrição: escolha o valor no Preencher."));
+                            problems.Add(Tr.T("O applicability pede ") + pset.Text + "." + name.Text + Tr.T(" por restrição: escolha o valor nos Elementos."));
                         }
                         else
                         {
-                            problems.Add(Tr.T("O applicability pede que ") + pset.Text + "." + name.Text + Tr.T(" exista: preencha no Preencher."));
+                            problems.Add(Tr.T("O applicability pede que ") + pset.Text + "." + name.Text + Tr.T(" exista: preencha nos Elementos."));
                         }
 
                         break;
@@ -217,7 +217,7 @@ namespace BIMinFormation.Core.Classification
                     case EntityFacet _:
                         break; // the entity is handled below
                     default:
-                        problems.Add(Tr.T("Faceta ") + facet.Kind + Tr.T(" no applicability não pode ser gravada pela Classificação."));
+                        problems.Add(Tr.T("Faceta ") + facet.Kind + Tr.T(" no applicability não pode ser gravada pela classificação dos Elementos."));
                         break;
                 }
             }
@@ -260,7 +260,7 @@ namespace BIMinFormation.Core.Classification
 
             if (properties.Count == 0 && attributes.Count == 0 && codes.Count == 0 && entity == null && entityFacet == null)
             {
-                problems.Add(Tr.T("A ficha não tem identidade que a Classificação possa gravar."));
+                problems.Add(Tr.T("A ficha não tem identidade que a classificação dos Elementos possa gravar."));
             }
 
             return new ClassificationAction(specification, catalog, entity, predefined, objectType, choices, properties, attributes,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.UI;
@@ -45,22 +46,41 @@ namespace BIMinFormation.Revit
                 }
 
                 string assembly = Assembly.GetExecutingAssembly().Location;
+                var panel = _panel;
+                PushButton? Push(PushButtonData item) => panel.AddItem(item) as PushButton;
 
                 // texts in Portuguese; the translation happens in Tr.T (and again when the language changes in Settings)
-                AddButton<ClassificationCommand>(_panel, assembly, Tr.N("Classificação"), "classificacao",
-                    Tr.N("Escolhe, para cada elemento, a ficha do .ids que vale para ele."));
-                AddButton<FillCommand>(_panel, assembly, Tr.N("Preencher\nParâmetros"), "preencher",
-                    Tr.N("Mostra o que a ficha exige e grava os valores nos parâmetros do Revit."));
-                AddButton<PrevalidationCommand>(_panel, assembly, Tr.N("Pré-\nvalidação"), "prevalidacao",
+                // Data (plan, I.11 F6): one split button; the click opens the window on the last tab used, the arrow on a tab
+                if (panel.AddItem(new SplitButtonData("BIMinFormationData", Tr.T("Dados"))) is SplitButton data)
+                {
+                    data.IsSynchronizedWithCurrentItem = false; // the face stays "Dados"
+                    PushButton? Add(PushButtonData item) => data.AddPushButton(item);
+                    AddButton<DataCommand>(Add, assembly, Tr.N("Dados"), "elementos",
+                        Tr.N("Projeto, Elementos Espaciais e Elementos numa janela com três abas, na última aba usada: os campos de cada item no esquema IFC e o que os .ids exigem. A janela passa sozinha para a aba do que se seleciona no Revit."));
+                    data.AddSeparator();
+                    AddButton<ProjectCommand>(Add, assembly, Tr.N("Projeto"), "projeto",
+                        Tr.N("O IfcProject: nome, nome longo, fase e descrição como o exportador os escreve, o que os .ids exigem dele e a autoria do IFC, gravados nas Informações do projeto."));
+                    AddButton<SpatialCommand>(Add, assembly, Tr.N("Elementos Espaciais"), "espacial",
+                        Tr.N("Terreno, edifício, pavimentos e ambientes como o exportador os escreve: os campos de cada um no esquema IFC, o que os .ids exigem e a marcação de pavimento de construção dos níveis."));
+                    AddButton<ElementsCommand>(Add, assembly, Tr.N("Elementos"), "elementos",
+                        Tr.N("Cada elemento do modelo, na árvore entidade → tipo → elemento: a classificação (entidade, tipo predefinido e códigos) e todos os campos da entidade no esquema IFC, com o que os .ids exigem. Com elementos selecionados no Revit, abre só com eles."));
+                }
+
+                AddButton<PrevalidationCommand>(Push, assembly, Tr.N("Pré-\nvalidação"), "prevalidacao",
                     Tr.N("Confere as fichas no modelo antes de exportar: o que passa, o que falha e por quê."));
-                AddButton<ExportCommand>(_panel, assembly, Tr.N("Exportar\nIFC"), "exportar",
+                AddButton<ExportCommand>(Push, assembly, Tr.N("Exportar\nIFC"), "exportar",
                     Tr.N("Abre a exportação IFC do Revit com a configuração que as fichas pedem (versão, quantidades e conjuntos). Exporte sempre por este botão: ele refaz o mapeamento do projeto atual antes de abrir a janela e avisa o que não vai passar."));
-                AddButton<SettingsCommand>(_panel, assembly, Tr.N("Configurações"), "configuracoes",
-                    Tr.N("Escolhe a pasta dos .ids e mostra o que foi encontrado. Também gera o arquivo de PropertySets avulso e limpa parâmetros."));
-                AddButton<AboutCommand>(_panel, assembly, Tr.N("Sobre"), "sobre", Tr.N("Versão, autoria e licença do BIMinFormation."));
+                AddButton<SettingsCommand>(Push, assembly, Tr.N("Configurações"), "configuracoes",
+                    Tr.N("Escolhe a fonte dos .ids (um arquivo ou uma pasta) e mostra o que foi encontrado. Também gera o arquivo de PropertySets avulso e limpa parâmetros."));
+                AddButton<AboutCommand>(Push, assembly, Tr.N("Sobre"), "sobre", Tr.N("Versão, autoria e licença do BIMinFormation."));
 #if REVIT2025_OR_GREATER
-                application.ThemeChanged += (sender, e) => UI.RibbonIcons.Refresh(); // Revit light/dark theme
+                application.ThemeChanged += (sender, e) =>
+                {
+                    UI.RibbonIcons.Refresh(); // Revit light/dark theme
+                    UI.UiKit.ThemeChanged(); // the plugin windows follow it with "Seguir o Revit" (plan, I.15 U6)
+                };
 #endif
+                UI.UiKit.LoadTheme();
 
                 Adapter.ModelCache.Subscribe(application.ControlledApplication);
                 try
@@ -135,11 +155,12 @@ namespace BIMinFormation.Revit
             }
         }
 
-        private static void AddButton<TCommand>(RibbonPanel panel, string assembly, string text, string icon, string tooltip)
+        /// <param name="add">Where the button goes: the panel or a split button.</param>
+        private static void AddButton<TCommand>(Func<PushButtonData, PushButton?> add, string assembly, string text, string icon, string tooltip)
         {
             Type type = typeof(TCommand);
             var data = new PushButtonData(type.Name, Tr.T(text), assembly, type.FullName) { ToolTip = Tr.T(tooltip) };
-            if (panel.AddItem(data) is PushButton button)
+            if (add(data) is PushButton button)
             {
                 Buttons.Add((button, text, tooltip));
                 try

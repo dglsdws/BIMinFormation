@@ -58,17 +58,6 @@ namespace BIMinFormation.Exporter
     /// </summary>
     public static class ValueOrigins
     {
-        /// <summary>Attributes with an override parameter in the exporter.</summary>
-        public static readonly IReadOnlyDictionary<string, string> AttributeOverrides =
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Name"] = "IfcName",
-                ["Description"] = "IfcDescription",
-                ["ObjectType"] = "IfcObjectType",
-                ["Tag"] = "IfcTag",
-                ["LongName"] = "IfcLongName",
-            };
-
         /// <summary>
         /// Results already computed per facet (the origin depends only on the facet and the catalogs): Fill In Parameters and
         /// the pre-validation ask about the same facet for every element. The language is part of the key: the detail is text
@@ -193,7 +182,7 @@ namespace BIMinFormation.Exporter
             switch (facet)
             {
                 case EntityFacet _:
-                    return new OriginResult(ValueOrigin.Entity, Tr.T("Classificação (IFC_EXPORT_ELEMENT_AS e tipo predefinido)"));
+                    return new OriginResult(ValueOrigin.Entity, Tr.T("classificação dos Elementos (IFC_EXPORT_ELEMENT_AS e tipo predefinido)"));
                 case PropertyFacet property:
                     return Property(property, schema, exporter);
                 case AttributeFacet attribute:
@@ -216,14 +205,15 @@ namespace BIMinFormation.Exporter
                 return new OriginResult(ValueOrigin.Modeling, Tr.T("atributo sem nome definido: conferir pelo texto de instructions"));
             }
 
-            if (AttributeOverrides.TryGetValue(name.Text, out string? parameter))
+            // the facet does not know the entity: the generic override line of the paths file (AttributePaths)
+            if (AttributePaths.OverrideParameter(name.Text) is { } parameter)
             {
                 return new OriginResult(ValueOrigin.AttributeOverride, Tr.T("parâmetro ") + parameter + Tr.T(" (ou ") + parameter + "[Type])");
             }
 
             if (name.Text == "PredefinedType")
             {
-                return new OriginResult(ValueOrigin.Entity, Tr.T("Classificação (tipo predefinido)"));
+                return new OriginResult(ValueOrigin.Entity, Tr.T("classificação dos Elementos (tipo predefinido)"));
             }
 
             return new OriginResult(ValueOrigin.Modeling, Tr.T("atributo ") + name.Text + Tr.T(" escrito pelo exportador"));

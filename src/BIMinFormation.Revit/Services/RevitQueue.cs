@@ -31,7 +31,29 @@ namespace BIMinFormation.Revit.Services
             _event.Raise();
         }
 
+        /// <summary>
+        /// The queue is running a request now (in the API context): a window asked to run something from inside it runs it at
+        /// once instead of queuing it again (plan, I.10 F1).
+        /// </summary>
+        public static bool Executing => _executing;
+
+        [ThreadStatic] private static bool _executing;
+
         public void Execute(UIApplication application)
+        {
+            bool outer = _executing;
+            _executing = true;
+            try
+            {
+                Drain(application);
+            }
+            finally
+            {
+                _executing = outer;
+            }
+        }
+
+        private void Drain(UIApplication application)
         {
             while (true)
             {

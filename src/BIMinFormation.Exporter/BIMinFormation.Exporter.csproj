@@ -13,6 +13,8 @@
   <ItemGroup>
     <!-- gerado por tools/exporter-catalog a partir da instalação do Revit -->
     <EmbeddedResource Include="Catalog\revit-*.txt" LogicalName="BIMinFormation.Exporter.Catalog.%(Filename)%(Extension)" />
+    <!-- escrito à mão a partir das medições (PLANO, I.8): caminho de cada atributo do IFC no Revit -->
+    <EmbeddedResource Include="Paths\attribute-paths.txt" LogicalName="BIMinFormation.Exporter.Paths.attribute-paths.txt" />
   </ItemGroup>
 
   <ItemGroup>

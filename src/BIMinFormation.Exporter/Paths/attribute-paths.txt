@@ -1,0 +1,121 @@
+# Caminho de cada atributo do IFC no Revit, por versão do exportador (PLANO, I.3.1 e I.8).
+# Escrito à mão a partir das medições; os Catalog/revit-*.txt são gerados e não se editam.
+#
+# Colunas (separadas por espaços ou tabulação): entidade  atributo  caminho  detalhe  versões
+#   caminho: builtin   campo do Revit (detalhe = BuiltInParameter)
+#            override  parâmetro de sobrescrita que o exportador lê (detalhe = nome do parâmetro; o Aplicar cria)
+#            exporter  escrito pelo exportador, só leitura (detalhe = -)
+#            none      medido: este Revit não escreve o atributo (detalhe = -)
+#            classification  entidade e tipo predefinido do elemento (IfcExportAs): só leitura nas janelas de campos
+#   detalhe: no override, os parâmetros na ordem em que o exportador lê (o primeiro com valor vence), separados por
+#            vírgula; a janela grava no primeiro
+#   versões: 2023-2027, ou um ano só
+#   opções (depois das versões, chave=valor):
+#     fallback=  o que o exportador escreve com os parâmetros vazios: um BuiltInParameter (ROOM_NUMBER), name (nome do
+#                elemento no Revit), attr:X (o valor do atributo X) ou =texto
+#     schemas=   esquemas em que a linha vale (IFC2X3,IFC4,IFC4X3_ADD2); sem a opção, todos
+#     spec=      tipo do parâmetro a criar quando não é texto (length)
+# A busca sobe a ancestralidade da entidade no esquema de destino e a linha mais específica vence. Atributo sem linha =
+# "não sai deste Revit".
+
+# Sobrescritas (NamingUtil.Get...Override no revit-ifc; medidas de 2023 a 2027, Parte II). O exportador lê o parâmetro
+# em qualquer entidade que tenha o atributo; a linha fica em IfcRoot e só vale onde o esquema define o atributo.
+IfcRoot     Name                    override  IfcName           2023-2027
+IfcRoot     Description             override  IfcDescription    2023-2027
+IfcRoot     ObjectType              override  IfcObjectType     2023-2027
+IfcRoot     Tag                     override  IfcTag            2023-2027
+IfcRoot     LongName                override  IfcLongName       2023-2027
+
+# Escritos pelo exportador em toda entidade
+IfcRoot     GlobalId                exporter  -                 2023-2027
+IfcRoot     OwnerHistory            exporter  -                 2023-2027
+
+# Tipo predefinido de toda entidade que o tem: IFC_EXPORT_PREDEFINEDTYPE (instância ou tipo), escolhido na Classificação
+# dos Elementos (Parte II, medido de 2023 a 2027); só vale onde o esquema define o atributo (auditoria de 10/12/2026)
+IfcRoot     PredefinedType          classification  -           2023-2027
+
+# IfcProject (revit-ifc Release_27.x.x, Exporter.CreateProject/UpdateProject; MeasureSuite.ProjectInformation e
+# MeasureSuite.ProjectWindow). Name, LongName e Phase vêm das Informações do projeto, não de IfcName/IfcLongName.
+IfcProject  Name                    builtin   PROJECT_NUMBER    2023-2027
+IfcProject  LongName                builtin   PROJECT_NAME      2023-2027
+IfcProject  Phase                   builtin   PROJECT_STATUS    2023-2027
+IfcProject  Description             override  IfcDescription    2023-2027
+# CreateProject passa só Name, Description, LongName e Phase: o ObjectType do projeto não sai (o IfcObjectType das
+# Informações do projeto não é lido para o IfcProject)
+IfcProject  ObjectType              none      -                 2023-2027
+IfcProject  RepresentationContexts  exporter  -                 2023-2027
+IfcProject  UnitsInContext          exporter  -                 2023-2027
+
+# Todo produto: posição e geometria escritas pelo exportador
+IfcProduct  ObjectPlacement         exporter  -                 2023-2027
+IfcProduct  Representation          exporter  -                 2023-2027
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Elementos espaciais (fase C2). Lido no código do revit-ifc Release_27.x.x em 09/12/2026 (citações literais do código):
+# vale para o 2027; 2023 a 2026 se medem na fase D e, até lá, ficam com as linhas gerais de cima.
+
+# IfcSite das Informações do projeto (SiteExporter.ExportSiteBase, terreno sem elemento; no 2027 o toposólido não é o
+# terreno): NamingUtil.GetOverrideStringValue(projectInfo, "SiteName", "Default") e os outros com o nome do atributo
+IfcSite     Name                    override  SiteName              2027  fallback==Default
+IfcSite     Description             override  SiteDescription       2027
+IfcSite     ObjectType              override  SiteObjectType        2027
+IfcSite     LongName                override  SiteLongName          2027
+IfcSite     LandTitleNumber         override  SiteLandTitleNumber   2027
+# latitude, longitude e cota do local do projeto (Gerenciar → Localização); endereço do Endereço do projeto, menos no
+# IFC 4.3 (descontinuado; o Exportar copia para Pset_Address, Parte II de 01/12/2026)
+IfcSite     RefLatitude             exporter  -                     2027
+IfcSite     RefLongitude            exporter  -                     2027
+IfcSite     RefElevation            exporter  -                     2027
+IfcSite     SiteAddress             exporter  -                     2027  schemas=IFC2X3,IFC4
+IfcSite     SiteAddress             none      -                     2027  schemas=IFC4X3_ADD2
+IfcSite     CompositionType         exporter  -                     2027
+
+# IfcBuilding das Informações do projeto (Exporter.CreateFacilityFromProjectInfo): Name ← projectInfo.BuildingName
+# (Nome do edifício, medido de 2023 a 2027 na Parte II); os outros por GetOverrideStringValue(projectInfo,
+# ["FacilityX", "BuildingX"]); LongName sem valor = Name; ElevationOfRefHeight, ElevationOfTerrain e Representation null
+IfcBuilding Name                    builtin   PROJECT_BUILDING_NAME 2023-2027
+IfcBuilding Description             override  FacilityDescription,BuildingDescription  2027
+IfcBuilding ObjectType              override  FacilityObjectType,BuildingObjectType    2027
+IfcBuilding LongName                override  FacilityLongName,BuildingLongName        2027  fallback=attr:Name
+IfcBuilding ElevationOfRefHeight    none      -                     2027
+IfcBuilding ElevationOfTerrain      none      -                     2027
+IfcBuilding Representation          none      -                     2027
+IfcBuilding BuildingAddress         exporter  -                     2027  schemas=IFC2X3,IFC4
+IfcBuilding BuildingAddress         none      -                     2027  schemas=IFC4X3_ADD2
+IfcBuilding CompositionType         exporter  -                     2027
+
+# IfcBuildingStorey de cada nível marcado como pavimento de construção (LevelUtil.IsBuildingStory:
+# LEVEL_IS_BUILDING_STORY; IFCInstanceExporter.CreateBuildingStorey): Name e LongName do nível sem a sobrescrita;
+# Elevation = cota do nível, escrita só antes do IFC 4.3; CompositionType pelo parâmetro IfcElementCompositionType
+IfcBuildingStorey Name              override  IfcName,NameOverride            2027  fallback=name
+IfcBuildingStorey Description       override  IfcDescription,DescriptionOverride  2027
+IfcBuildingStorey ObjectType        override  IfcObjectType,ObjectTypeOverride    2027
+IfcBuildingStorey LongName          override  IfcLongName,LongNameOverride    2027  fallback=name
+IfcBuildingStorey Elevation         exporter  -                     2027  schemas=IFC2X3,IFC4
+IfcBuildingStorey Elevation         none      -                     2027  schemas=IFC4X3_ADD2
+IfcBuildingStorey Representation    none      -                     2027
+IfcBuildingStorey CompositionType   exporter  -                     2027
+
+# IfcSpace de Ambiente, Espaço de MEP e Área (SpatialElementExporter.CreateIFCSpace, IFCInstanceExporter.CreateSpace):
+# Name ← Número, LongName ← Nome, Description ← Comentários; ElevationWithFlooring só pelo parâmetro de comprimento
+# IfcElevationWithFlooring; tipo predefinido pela classificação; InteriorOrExteriorSpace (2x3) da categoria
+IfcSpace    Name                    override  IfcName,NameOverride            2027  fallback=ROOM_NUMBER
+IfcSpace    LongName                override  IfcLongName,LongNameOverride    2027  fallback=ROOM_NAME
+IfcSpace    Description             override  IfcDescription,DescriptionOverride  2027  fallback=ALL_MODEL_INSTANCE_COMMENTS
+IfcSpace    ObjectType              override  IfcObjectType,ObjectTypeOverride    2027
+IfcSpace    ElevationWithFlooring   override  IfcElevationWithFlooring        2027  spec=length
+IfcSpace    PredefinedType          classification  -               2027
+IfcSpace    InteriorOrExteriorSpace exporter  -                     2027
+IfcSpace    CompositionType         exporter  -                     2027
+# o terreno sem elemento sai sem geometria (ExportSiteBase com element = null)
+IfcSite     Representation          none      -                     2027
+
+# Portas e janelas (revit-ifc Release_27.x.x, IFCInstanceExporter.CreateDoor/CreateWindow): OperationType e PartitioningType
+# só saem na ocorrência quando ela não tem tipo; família sempre sai com tipo, e o valor vai para IfcDoorType.OperationType /
+# IfcWindowType.PartitioningType (parâmetro de tipo WINDOW_PARTITIONING_TYPE; porta: Operation, DOOR_OPERATION_TYPE ou a
+# geometria). A faceta de atributo do IDS lê a ocorrência: a exigência não é atendida por este Revit. IFC conferido em
+# 09/12/2026: IFCWINDOW(...,$,$,$) e IFCWINDOWTYPE(...,.WINDOW.,.NOTDEFINED.,...).
+IfcDoor     OperationType               none      -                 2027  schemas=IFC4,IFC4X3_ADD2
+IfcDoor     UserDefinedOperationType    none      -                 2027  schemas=IFC4,IFC4X3_ADD2
+IfcWindow   PartitioningType            none      -                 2027  schemas=IFC4,IFC4X3_ADD2
+IfcWindow   UserDefinedPartitioningType none      -                 2027  schemas=IFC4,IFC4X3_ADD2

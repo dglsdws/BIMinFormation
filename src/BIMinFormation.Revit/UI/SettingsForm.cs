@@ -14,22 +14,23 @@ using BIMinFormation.Ids;
 namespace BIMinFormation.Revit.UI
 {
     /// <summary>
-    /// Settings window: folder and active .ids files, target schema, parameter file, language, standalone PropertySets file
-    /// and parameter cleanup; imports and exports the profile as JSON. "Save to project" writes the profile to the .rvt
-    /// (without saving the file). The plugin only reads the .ids files.
+    /// Settings window: the source of the .ids (one file, or one folder read with its subfolders), target schema, parameter
+    /// file, language, standalone PropertySets file and parameter cleanup; imports and exports the profile as JSON. "Save to
+    /// project" writes the profile to the .rvt (without saving the file). The plugin only reads the .ids files.
     /// </summary>
     internal sealed class SettingsForm : Form
     {
         private readonly ExporterCatalog _exporter;
-        private readonly TextBox _folder = new TextBox { Dock = DockStyle.Fill };
-        // the .ids files by subfolder: checking a folder (a discipline of a large library) checks its files (feedback of
-        // 08/12/2026: a house checked against bridges and ports)
-        private readonly TreeView _files = new TreeView { Dock = DockStyle.Fill, CheckBoxes = true, HideSelection = false };
+        // a single source (feedback of 09/12/2026): an .ids file or a folder read recursively
+        private readonly TextBox _source = new TextBox { Dock = DockStyle.Fill };
+        // files chosen one by one in a profile saved before the single source: kept while the source is not changed
+        private List<string> _legacyFiles = new List<string>();
+        private string? _legacyFolder;
         private readonly ComboBox _schema = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(200) };
         private readonly TextBox _parameters = new TextBox { Dock = DockStyle.Fill };
         private readonly CheckBox _mapAll = new CheckBox
         {
-            Text = Tr.T("Mapear todas as fichas da pasta (por padrão, só as fichas em uso no modelo)"),
+            Text = Tr.T("Mapear todas as fichas da fonte (por padrão, só as fichas em uso no modelo)"),
             AutoSize = true,
         };
         private readonly CheckBox _onlyRequested = new CheckBox
@@ -37,12 +38,25 @@ namespace BIMinFormation.Revit.UI
             Text = Tr.T("Exportar só os Pset_ e Qto_ que as fichas pedem"),
             AutoSize = true,
         };
-        private readonly CheckBox _hide = new CheckBox { Text = Tr.T("Esconder no Preencher as exigências sem valor a preencher"), AutoSize = true };
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoEllipsis = false };
 
         // interface language: a user preference, not a project one
         private readonly ComboBox _language = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(260) };
+        // a view preference of the user: the field windows show what the exporter of this Revit does not write
+        private readonly CheckBox _showNotExported = new CheckBox { AutoSize = true };
+
+        /// <summary>The field windows show the fields the exporter does not write.</summary>
+        public bool ShowNotExported => _showNotExported.Checked;
+
         private static readonly string[] Languages = { PluginSettings.Auto, Tr.Portuguese, Tr.English };
+
+        // theme of the windows: a user preference (plan, I.15 U6)
+        private readonly ComboBox _theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(260) };
+
+        private static readonly string[] Themes = { PluginSettings.Auto, "light", "dark" };
+
+        /// <summary>Theme choice: <c>auto</c> (follow Revit), <c>light</c> or <c>dark</c>.</summary>
+        public string ThemeChoice => Themes[Math.Max(0, _theme.SelectedIndex)];
 
         /// <summary>Language choice: <c>auto</c>, <c>pt-BR</c> or <c>en</c>.</summary>
         public string LanguageChoice => Languages[Math.Max(0, _language.SelectedIndex)];
@@ -57,8 +71,13 @@ namespace BIMinFormation.Revit.UI
         /// <summary>The user asked for the standalone PropertySets file (the window closes and the command asks where to save).</summary>
         public bool PropertySetsFileRequested { get; private set; }
 
-        public SettingsForm(ProjectProfile profile, ExporterCatalog exporter, string language = PluginSettings.Auto)
+        public SettingsForm(ProjectProfile profile, ExporterCatalog exporter, string language = PluginSettings.Auto, bool showNotExported = false,
+            string theme = PluginSettings.Auto)
         {
+            _theme.Items.AddRange(new object[] { Tr.T("Seguir o Revit"), Tr.T("Claro"), Tr.T("Escuro") });
+            _theme.SelectedIndex = Math.Max(0, Array.IndexOf(Themes, theme));
+            _showNotExported.Text = Tr.T("Mostrar campos que o exportador não escreve");
+            _showNotExported.Checked = showNotExported;
             // language names always in their own language, so that whoever does not read the other one finds theirs
             _language.Items.AddRange(new object[] { Tr.T("Automático (idioma do Revit)"), "Português (Brasil)", "English" });
             _language.SelectedIndex = Math.Max(0, Array.IndexOf(Languages, language));
@@ -81,18 +100,15 @@ namespace BIMinFormation.Revit.UI
                 layout.Controls.Add(extra ?? new Label());
             }
 
-            // a folder (read recursively) or .ids files picked directly (the folder dialog does not show the files)
-            var pickers = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            pickers.Controls.Add(UiKit.Button(Tr.T("Pasta..."), (s, e) => PickFolder()));
-            pickers.Controls.Add(UiKit.Button(Tr.T("Arquivos .ids..."), (s, e) => PickFiles()));
-            Row(Tr.T("Pasta dos .ids:"), _folder, pickers, 72);
-            var checkButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            checkButtons.Controls.Add(UiKit.Button(Tr.T("Marcar todos"), (s, e) => CheckAll(true)));
-            checkButtons.Controls.Add(UiKit.Button(Tr.T("Desmarcar todos"), (s, e) => CheckAll(false)));
-            Row(Tr.T("Arquivos ativos:"), _files, checkButtons, 0);
+            // one button: a file or a folder (the folder dialog does not show the files, so the choice comes first)
+            var sourceMenu = new ContextMenuStrip();
+            sourceMenu.Items.Add(Tr.T("Um arquivo .ids..."), null, (s, e) => PickFile());
+            sourceMenu.Items.Add(Tr.T("Uma pasta (com subpastas)..."), null, (s, e) => PickFolder());
+            Button? sourceButton = null;
+            sourceButton = UiKit.Button(Tr.T("Fonte..."), (s, e) => sourceMenu.Show(sourceButton!, new Point(0, sourceButton!.Height)));
+            Row(Tr.T("Fonte dos .ids:"), _source, sourceButton);
             Row(Tr.T("Esquema IFC alvo:"), _schema);
             Row(Tr.T("Parâmetros:"), _parameters, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickParameters()));
-            Row("", _hide);
             Row("", _mapAll);
             Row("", _onlyRequested);
             new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested,
@@ -100,6 +116,11 @@ namespace BIMinFormation.Revit.UI
                 + Tr.T("as propriedades padrão pedidos; do 2023 ao 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
                 + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem."));
             Row(Tr.T("Idioma:"), _language);
+            Row(Tr.T("Tema:"), _theme);
+            Row("", _showNotExported);
+            new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_showNotExported,
+                Tr.T("Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos do esquema IFC que o exportador ")
+                + Tr.T("desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige."));
             var propertySets = UiKit.Button(Tr.T("Salvar..."), (s, e) =>
             {
                 PropertySetsFileRequested = true;
@@ -121,7 +142,7 @@ namespace BIMinFormation.Revit.UI
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = UiKit.Muted,
             }, null, 26);
-            Row(Tr.T("Situação:"), _status, null, 110);
+            Row(Tr.T("Situação:"), _status, null, 0);
 
             var import = UiKit.Button(Tr.T("Importar perfil..."), (s, e) => Import(), 130);
             var export = UiKit.Button(Tr.T("Exportar perfil..."), (s, e) => Export(), 130);
@@ -139,18 +160,7 @@ namespace BIMinFormation.Revit.UI
                 import, export, save, close));
             CancelButton = close;
 
-            _folder.Leave += (s, e) => LoadFiles();
-            _files.AfterCheck += (s, e) =>
-            {
-                if (_loading || e.Action == TreeViewAction.Unknown || e.Node == null) return; // set by the code, not by the user
-                _loading = true;
-                SetChecked(e.Node.Nodes, e.Node.Checked);
-                for (var parent = e.Node.Parent; parent != null; parent = parent.Parent) Count(parent);
-                Count(e.Node);
-                _loading = false;
-                // before the window exists there is no message queue
-                if (IsHandleCreated) BeginInvoke(new Action(Evaluate));
-            };
+            _source.Leave += (s, e) => Evaluate();
             _schema.SelectedIndexChanged += (s, e) => Evaluate();
             Show(Profile);
         }
@@ -158,103 +168,46 @@ namespace BIMinFormation.Revit.UI
         private void Show(ProjectProfile profile)
         {
             _loading = true;
-            _folder.Text = profile.IdsFolder ?? "";
+            _legacyFiles = new List<string>();
+            _legacyFolder = null;
+            if (profile.IdsFiles.Count == 1 && !string.IsNullOrEmpty(profile.IdsFolder))
+            {
+                _source.Text = Path.IsPathRooted(profile.IdsFiles[0]) ? profile.IdsFiles[0] : Path.Combine(profile.IdsFolder, profile.IdsFiles[0]);
+            }
+            else
+            {
+                _source.Text = profile.IdsFolder ?? "";
+                if (profile.IdsFiles.Count > 1)
+                {
+                    _legacyFiles = profile.IdsFiles.ToList();
+                    _legacyFolder = profile.IdsFolder;
+                }
+            }
+
             _parameters.Text = profile.ParametersFile ?? "";
-            _hide.Checked = profile.HideWhenNoValue;
             _mapAll.Checked = profile.MapAllSpecifications;
             _onlyRequested.Checked = profile.ExportOnlyRequested;
             _schema.SelectedItem = profile.TargetSchema ?? Tr.T("Automático (dos .ids)");
             if (_schema.SelectedIndex < 0) _schema.SelectedIndex = 0;
             _loading = false;
-            LoadFiles();
-        }
-
-        private void LoadFiles()
-        {
-            _loading = true;
-            _files.BeginUpdate();
-            _files.Nodes.Clear();
-            string folder = _folder.Text.Trim();
-            if (Directory.Exists(folder))
-            {
-                var active = new HashSet<string>(Profile.IdsFiles, StringComparer.OrdinalIgnoreCase);
-                foreach (string file in Directory.EnumerateFiles(folder, "*.ids", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
-                {
-                    string relative = file.Substring(folder.TrimEnd('\\').Length + 1);
-                    string[] parts = relative.Split('\\');
-                    var nodes = _files.Nodes;
-                    for (int i = 0; i < parts.Length - 1; i++)
-                    {
-                        string name = parts[i];
-                        var sub = nodes.Cast<TreeNode>().FirstOrDefault(n => n.Tag is FolderTag t && t.Name == name)
-                                  ?? nodes[nodes.Add(new TreeNode(name) { Tag = new FolderTag(name) })];
-                        nodes = sub.Nodes;
-                    }
-
-                    nodes.Add(new TreeNode(parts[parts.Length - 1]) { Tag = relative, Checked = active.Count == 0 || active.Contains(relative) });
-                }
-
-                foreach (TreeNode node in _files.Nodes) Count(node);
-                // a single top folder opens: its disciplines show, their files stay folded
-                if (_files.Nodes.Count == 1) _files.Nodes[0].Expand();
-            }
-
-            _files.EndUpdate();
-            _loading = false;
             Evaluate();
         }
 
-        /// <summary>A subfolder of the tree (its tag; the file nodes carry the relative path).</summary>
-        private sealed class FolderTag
-        {
-            public string Name { get; }
-
-            public FolderTag(string name) => Name = name;
-        }
-
-        private static IEnumerable<TreeNode> Files(TreeNodeCollection nodes) =>
-            nodes.Cast<TreeNode>().SelectMany(n => n.Tag is string ? new[] { n } : Files(n.Nodes));
-
-        private static void SetChecked(TreeNodeCollection nodes, bool value)
-        {
-            foreach (TreeNode node in nodes)
-            {
-                node.Checked = value;
-                SetChecked(node.Nodes, value);
-            }
-        }
-
-        /// <summary>A folder is checked when all its files are, and says how many are ("Arquitetura (3 de 12)").</summary>
-        private static void Count(TreeNode node)
-        {
-            if (!(node.Tag is FolderTag folder)) return;
-            foreach (TreeNode child in node.Nodes) Count(child);
-            var files = Files(node.Nodes).ToList();
-            int on = files.Count(f => f.Checked);
-            node.Checked = on == files.Count;
-            node.Text = folder.Name + " (" + (on == files.Count ? files.Count.ToString() : on + Tr.T(" de ") + files.Count) + ")";
-        }
-
-        private void CheckAll(bool value)
-        {
-            _loading = true;
-            SetChecked(_files.Nodes, value);
-            foreach (TreeNode node in _files.Nodes) Count(node);
-            _loading = false;
-            Evaluate();
-        }
-
-        /// <summary>Copies the screen to the profile (all checked = empty list = every file in the folder).</summary>
+        /// <summary>
+        /// Copies the screen to the profile. A file: its folder and its name. A folder: the folder and no file list (every
+        /// .ids in it and in its subfolders). A profile with files chosen one by one keeps them while the source stays.
+        /// </summary>
         private ProjectProfile Collect()
         {
             var profile = ProjectProfile.FromJson(Profile.ToJson());
-            profile.IdsFolder = _folder.Text.Trim().Length == 0 ? null : _folder.Text.Trim();
-            var files = Files(_files.Nodes).ToList();
-            var checkedFiles = files.Where(n => n.Checked).Select(n => n.Tag).OfType<string>().ToList();
-            profile.IdsFiles = checkedFiles.Count == files.Count ? new List<string>() : checkedFiles;
+            var (folder, files) = ProjectProfile.FromSource(_source.Text);
+            profile.IdsFolder = folder;
+            profile.IdsFiles = files.Count == 0 && _legacyFiles.Count > 0 && string.Equals(folder, _legacyFolder, StringComparison.OrdinalIgnoreCase)
+                ? _legacyFiles.ToList()
+                : files;
+
             profile.TargetSchema = _schema.SelectedIndex <= 0 ? null : _schema.SelectedItem as string;
             profile.ParametersFile = _parameters.Text.Trim().Length == 0 ? null : _parameters.Text.Trim();
-            profile.HideWhenNoValue = _hide.Checked;
             profile.MapAllSpecifications = _mapAll.Checked;
             profile.ExportOnlyRequested = _onlyRequested.Checked;
             return profile;
@@ -281,37 +234,40 @@ namespace BIMinFormation.Revit.UI
             }
         }
 
+        /// <summary>The folder the source is in (or is), to open the dialogs there.</summary>
+        private string SourceFolder()
+        {
+            string source = _source.Text.Trim().Trim('"');
+            if (Directory.Exists(source)) return source;
+            return File.Exists(source) ? Path.GetDirectoryName(Path.GetFullPath(source)) ?? "" : "";
+        }
+
         private void PickFolder()
         {
             using var picker = new FolderBrowserDialog
             {
-                Description = Tr.T("Pasta com os arquivos .ids recebidos (lida recursivamente)"),
-                SelectedPath = _folder.Text,
+                Description = Tr.T("Pasta com os arquivos .ids recebidos (lida com as subpastas)"),
+                SelectedPath = SourceFolder(),
                 ShowNewFolderButton = false,
             };
-            if (picker.ShowDialog(this) == DialogResult.OK)
-            {
-                _folder.Text = picker.SelectedPath;
-                Profile.IdsFiles = new List<string>();
-                LoadFiles();
-            }
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            _source.Text = picker.SelectedPath;
+            _legacyFiles = new List<string>();
+            Evaluate();
         }
 
-        /// <summary>One or more .ids files: the folder becomes the one they share, and only they stay checked.</summary>
-        private void PickFiles()
+        private void PickFile()
         {
             using var picker = new OpenFileDialog
             {
-                Title = Tr.T("Arquivos .ids recebidos"),
+                Title = Tr.T("Arquivo .ids recebido"),
                 Filter = Tr.T("Arquivos IDS (*.ids)|*.ids|Todos os arquivos (*.*)|*.*"),
-                Multiselect = true,
-                InitialDirectory = Directory.Exists(_folder.Text) ? _folder.Text : "",
+                InitialDirectory = SourceFolder(),
             };
-            if (picker.ShowDialog(this) != DialogResult.OK || picker.FileNames.Length == 0) return;
-            var (folder, files) = ProjectProfile.FromPickedFiles(picker.FileNames);
-            _folder.Text = folder;
-            Profile.IdsFiles = files;
-            LoadFiles();
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            _source.Text = picker.FileName;
+            _legacyFiles = new List<string>();
+            Evaluate();
         }
 
         private void PickParameters()
@@ -355,15 +311,18 @@ namespace BIMinFormation.Revit.UI
 
         private void Save()
         {
-            // nothing checked would be saved as an empty list, which means "every file in the folder"
-            var all = Files(_files.Nodes).ToList();
-            if (all.Count > 0 && all.All(n => !n.Checked))
+            // an invalid path (e.g. a character Windows refuses, Revit 2023 / .NET Framework) says so and keeps the window open
+            // (report of 10/12/2026: an exception not handled)
+            try
             {
-                MessageBox.Show(this, Tr.T("Marque pelo menos um arquivo .ids."), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Profile = Collect();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Tr.T("Fonte inválida: ") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            Profile = Collect();
             DialogResult = DialogResult.OK;
             Close();
         }

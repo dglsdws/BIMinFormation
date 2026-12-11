@@ -244,7 +244,7 @@ namespace BIMinFormation.Revit.Adapter
         /// refuses the change when the transaction ends ("changes to groups are only allowed in group edit mode"). Makes the
         /// parameter vary, or refuses the write with the reason (length, angle, number, integer and yes/no cannot vary).
         /// </summary>
-        private static void AllowValueInGroup(Element element, Parameter parameter, string parameterName)
+        internal static void AllowValueInGroup(Element element, Parameter parameter, string parameterName)
         {
             if (element.GroupId == ElementId.InvalidElementId || !(parameter.Definition is InternalDefinition definition)
                 || definition.VariesAcrossGroups)
@@ -413,7 +413,7 @@ namespace BIMinFormation.Revit.Adapter
 
             foreach (var attribute in action.Attributes)
             {
-                if (ValueOrigins.AttributeOverrides.TryGetValue(attribute.Key, out string? parameter))
+                if (AttributePaths.OverrideParameter(attribute.Key) is { } parameter)
                 {
                     changes += Set(element, parameter, attribute.Value);
                 }
@@ -472,7 +472,7 @@ namespace BIMinFormation.Revit.Adapter
 
             foreach (var attribute in action.Attributes)
             {
-                if (ValueOrigins.AttributeOverrides.TryGetValue(attribute.Key, out string? parameter))
+                if (AttributePaths.OverrideParameter(attribute.Key) is { } parameter)
                 {
                     changes += ClearIf(ModelReader.Lookup(element, parameter), attribute.Value);
                 }

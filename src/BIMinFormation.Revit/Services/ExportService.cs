@@ -85,7 +85,7 @@ namespace BIMinFormation.Revit.Services
             return count == 0
                 ? null
                 : count + Tr.T(" lance(s) de escada com entidade gravada (IfcExportAs): o exportador exporta cada um duas vezes, na ")
-                  + Tr.T("escada e solto. Remova a classificação deles na Classificação.");
+                  + Tr.T("escada e solto. Use Limpar classificação na janela Elementos.");
         }
 
         /// <summary>

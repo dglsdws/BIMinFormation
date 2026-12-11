@@ -101,10 +101,6 @@ namespace BIMinFormation.Core.Profile
         [DataMember(Name = "targetSchema", Order = 4)]
         public string? TargetSchema { get; set; }
 
-        /// <summary>Hides from the Fill In Parameters grid the requirements with no value to fill in (calculated, manual).</summary>
-        [DataMember(Name = "hideWhenNoValue", Order = 6)]
-        public bool HideWhenNoValue { get; set; } = true;
-
         /// <summary>Shared parameter file where the plugin creates its parameters.</summary>
         [DataMember(Name = "parametersFile", Order = 7)]
         public string? ParametersFile { get; set; }
@@ -204,32 +200,19 @@ namespace BIMinFormation.Core.Profile
         }
 
         /// <summary>
-        /// The folder and the active files for <c>.ids</c> files picked one by one: the deepest folder they share (so the list
-        /// shows them with the other files around, unchecked) and the files relative to it; a file on another drive keeps its
-        /// full path.
+        /// The folder and the files for the single source of Settings (feedback of 09/12/2026): an <c>.ids</c> file gives its
+        /// folder and its name; a folder gives no list (every <c>.ids</c> in it and in its subfolders); empty gives nothing.
+        /// A path ending in <c>.ids</c> that is not a folder counts as a file, even if missing (the status says so).
         /// </summary>
-        public static (string Folder, List<string> Files) FromPickedFiles(IReadOnlyList<string> files)
+        public static (string? Folder, List<string> Files) FromSource(string? source)
         {
-            if (files.Count == 0) throw new ArgumentException("no files", nameof(files));
-            var folders = files.Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!.TrimEnd(Path.DirectorySeparatorChar)
-                .Split(Path.DirectorySeparatorChar)).ToList();
-            int shared = folders[0].Length;
-            foreach (var parts in folders.Skip(1))
-            {
-                int i = 0;
-                while (i < shared && i < parts.Length && string.Equals(parts[i], folders[0][i], StringComparison.OrdinalIgnoreCase)) i++;
-                shared = i;
-            }
-
-            string folder = shared == 0
-                ? Path.GetDirectoryName(Path.GetFullPath(files[0]))!
-                : string.Join(Path.DirectorySeparatorChar.ToString(), folders[0].Take(shared));
-            if (folder.EndsWith(":", StringComparison.Ordinal)) folder += Path.DirectorySeparatorChar; // the drive root
-            string prefix = folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            var relative = files.Select(f => Path.GetFullPath(f))
-                .Select(f => f.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? f.Substring(prefix.Length) : f)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            return (folder, relative);
+            string path = (source ?? "").Trim().Trim('"');
+            if (path.Length == 0) return (null, new List<string>());
+            bool file = File.Exists(path)
+                        || (!Directory.Exists(path) && string.Equals(Path.GetExtension(path), ".ids", StringComparison.OrdinalIgnoreCase));
+            if (!file) return (path, new List<string>());
+            string full = Path.GetFullPath(path);
+            return (Path.GetDirectoryName(full), new List<string> { Path.GetFileName(full) });
         }
 
         /// <summary>Full paths of the active <c>.ids</c> files (without checking that they exist).</summary>
@@ -281,7 +264,6 @@ namespace BIMinFormation.Core.Profile
         {
             // the serializer does not run initializers: defaults for missing fields
             Version = CurrentVersion;
-            HideWhenNoValue = true;
             ExportOnlyRequested = true;
             IdsFiles = new List<string>();
             TypeProperties = new List<string>();

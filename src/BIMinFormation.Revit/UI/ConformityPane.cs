@@ -82,7 +82,45 @@ namespace BIMinFormation.Revit.UI
             root.Children.Add(_list);
             Content = root;
             ApplyLanguage();
+            _current = this;
+            Paint();
             Show("BIMinFormation", null, Tr.T("Abra um projeto com o perfil configurado."));
+        }
+
+        private static ConformityPane? _current;
+
+        /// <summary>The panel in the colors of the plugin theme (plan, I.15 U6): dark inside the dark Revit, as the windows.</summary>
+        internal static void ApplyTheme() => _current?.Paint();
+
+        private void Paint()
+        {
+            var theme = UiKit.Theme;
+            _note.Foreground = Brush(theme.Muted);
+            if (!theme.IsDark)
+            {
+                // light: the look of before (the system colors of WPF)
+                ClearValue(BackgroundProperty);
+                ClearValue(ForegroundProperty);
+                _list.ClearValue(BackgroundProperty);
+                _list.ClearValue(ForegroundProperty);
+                _open.ClearValue(BackgroundProperty);
+                _open.ClearValue(ForegroundProperty);
+                return;
+            }
+
+            Background = Brush(theme.Surface);
+            Foreground = Brush(theme.Text);
+            _list.Background = Brush(theme.Window);
+            _list.Foreground = Brush(theme.Text);
+            _open.Background = Brush(theme.Button);
+            _open.Foreground = Brush(theme.Text);
+        }
+
+        private static SolidColorBrush Brush(System.Drawing.Color color)
+        {
+            var brush = new SolidColorBrush(WpfColor.FromRgb(color.R, color.G, color.B));
+            brush.Freeze();
+            return brush;
         }
 
         /// <summary>

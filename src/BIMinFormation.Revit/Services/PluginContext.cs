@@ -44,6 +44,18 @@ namespace BIMinFormation.Revit.Services
         public string? DroppedWeight(string? entity, string propertySet, string property) =>
             ValueOrigins.DropsGivenWeight(Exporter, entity, propertySet, property, _columnQuantities);
 
+        private Core.Classification.ClassificationScheme? _scheme;
+        private Core.Classification.Recognizer? _recognizer;
+
+        /// <summary>
+        /// Identity specifications and classification systems of the .ids in use, built once per context (report of
+        /// 10/12/2026: built again for every element shown).
+        /// </summary>
+        public Core.Classification.ClassificationScheme Scheme => _scheme ??= Core.Classification.ClassificationScheme.From(Library.Specifications, SchemaCatalog);
+
+        /// <summary>Recognizer of the specifications in use, built once per context.</summary>
+        public Core.Classification.Recognizer Recognizer => _recognizer ??= new Core.Classification.Recognizer(Library.Specifications);
+
         private static InstalledParameters? _installed;
 
         public static InstalledParameters Installed => _installed ??= InstalledParameters.Load();
@@ -96,7 +108,9 @@ namespace BIMinFormation.Revit.Services
 
             if (profile == null)
             {
-                profile = new ProjectProfile { IdsFolder = PluginSettings.Load().IdsFolder };
+                var settings = PluginSettings.Load();
+                profile = new ProjectProfile { IdsFolder = settings.IdsFolder };
+                if (settings.IdsFile != null) profile.IdsFiles = new List<string> { settings.IdsFile };
             }
 
             return profile;
@@ -126,6 +140,16 @@ namespace BIMinFormation.Revit.Services
 
             problem = null;
             return new PluginContext(profile, status, Cached(profile, status.Library), status.Schema.Value, exporter);
+        }
+
+        /// <summary>
+        /// The same context with another profile (a link saved or undone, I.14 R3-02): the mapping and the model reader are
+        /// built again from it, the .ids, the schema and the exporter stay (nothing is read from disk).
+        /// </summary>
+        public PluginContext WithProfile(Document document, ProjectProfile profile)
+        {
+            RevitLinks.ResolveNames(document, profile);
+            return new PluginContext(profile, Status, Library, Schema, Exporter);
         }
 
         private static IdsLibrary Cached(ProjectProfile profile, IdsLibrary fresh)

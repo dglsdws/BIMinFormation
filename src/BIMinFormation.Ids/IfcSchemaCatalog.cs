@@ -263,9 +263,15 @@ namespace BIMinFormation.Ids
         }
 
         /// <summary>
-        /// Values of the entity's <c>PredefinedType</c> enumeration; <c>null</c> if the entity has no such attribute.
+        /// Values of the entity's <c>PredefinedType</c> enumeration or, when the entity has no such attribute, of its type
+        /// object (<c>…Type</c>: IFC2X3 gives IfcWall, IfcBeam… the predefined type only there; one rule for the window and the
+        /// classification, I.13 R2-10); <c>null</c> if neither has it.
         /// </summary>
-        public IReadOnlyList<string>? PredefinedTypes(string entity)
+        public IReadOnlyList<string>? PredefinedTypes(string entity) =>
+            OwnPredefinedTypes(entity)
+            ?? (Attribute(entity, "PredefinedType") == null && HasEntity(entity + "Type") ? OwnPredefinedTypes(entity + "Type") : null);
+
+        private IReadOnlyList<string>? OwnPredefinedTypes(string entity)
         {
             var attribute = Attribute(entity, "PredefinedType");
             return attribute?.DeclaredType != null && _enumerations.TryGetValue(attribute.DeclaredType, out var values)

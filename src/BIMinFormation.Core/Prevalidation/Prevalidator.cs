@@ -200,7 +200,7 @@ namespace BIMinFormation.Core.Prevalidation
                 {
                     return new RequirementCheck(facet, CheckStatus.Fail, label, Describe(failure) + "; "
                         + (ValueOrigins.AcceptsQuantityValues(exporter)
-                            ? Tr.T("o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe no Preencher")
+                            ? Tr.T("o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe nos Elementos")
                             : ValueOrigins.NoQuantityValues(exporter)));
                 }
 

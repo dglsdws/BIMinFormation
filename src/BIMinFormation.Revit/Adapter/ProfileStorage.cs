@@ -49,6 +49,17 @@ namespace BIMinFormation.Revit.Adapter
                 .FirstOrDefault(d => d.GetEntity(schema).IsValid());
         }
 
+        /// <summary>The element that keeps the profile in the document; <c>null</c> = none yet.</summary>
+        public static ElementId? Id(Document document) => Find(document)?.Id;
+
+        /// <summary>The element keeps the profile (a change in it is a change of the links, e.g. undone with Ctrl+Z).</summary>
+        public static bool IsProfile(Element? element)
+        {
+            if (!(element is DataStorage storage)) return false;
+            var schema = Schema.Lookup(SchemaGuid);
+            return schema != null && storage.GetEntity(schema).IsValid();
+        }
+
         public static ProjectProfile? Load(Document document)
         {
             var storage = Find(document);
