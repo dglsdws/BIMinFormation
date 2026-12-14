@@ -66,9 +66,7 @@ namespace BIMinFormation.Revit.Adapter
             [(BuiltInCategory)(-2000919)] = "IfcStairFlight", // runs
             [(BuiltInCategory)(-2000920)] = "IfcSlab", // landings (LANDING)
             [(BuiltInCategory)(-2000123)] = "IfcMember", // supports (STRINGER)
-#if REVIT2025_OR_GREATER
             [BuiltInCategory.OST_Toposolid] = "IfcGeographicElement", // checked: 2025 to 2027 export it so; the site stays on Project Information
-#endif
         };
 
         /// <summary>Predefined type the exporter gives to a category without IfcExportAs (measured in Revit 2027).</summary>
@@ -415,11 +413,7 @@ namespace BIMinFormation.Revit.Adapter
         public static bool NameOnType(Element? element) => element is FamilyInstance || element is Wall wall && wall.WallType?.Kind == WallKind.Basic;
 
         private const bool Exporter2026 =
-#if REVIT2026_OR_GREATER
             true;
-#else
-            false;
-#endif
 
         private static bool BasicWall2027(Element? element) =>
 #if REVIT2027

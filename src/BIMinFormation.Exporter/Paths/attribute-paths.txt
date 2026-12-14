@@ -9,7 +9,8 @@
 #            classification  entidade e tipo predefinido do elemento (IfcExportAs): só leitura nas janelas de campos
 #   detalhe: no override, os parâmetros na ordem em que o exportador lê (o primeiro com valor vence), separados por
 #            vírgula; a janela grava no primeiro
-#   versões: 2023-2027, ou um ano só
+#   versões: 2026-2027, ou um ano só (só Revit 2026 e 2027 desde 14/12/2026; as medições de 2023 e 2025 ficam nos
+#            comentários como registro)
 #   opções (depois das versões, chave=valor):
 #     fallback=  o que o exportador escreve com os parâmetros vazios: um BuiltInParameter (ROOM_NUMBER), name (nome do
 #                elemento no Revit), attr:X (o valor do atributo X) ou =texto
@@ -28,36 +29,36 @@
 
 # Sobrescritas (NamingUtil.Get...Override no revit-ifc; medidas de 2023 a 2027, Parte II). O exportador lê o parâmetro
 # em qualquer entidade que tenha o atributo; a linha fica em IfcRoot e só vale onde o esquema define o atributo.
-IfcRoot     Name                    override  IfcName           2023-2027
-IfcRoot     Description             override  IfcDescription    2023-2027
-IfcRoot     ObjectType              override  IfcObjectType     2023-2027
-IfcRoot     Tag                     override  IfcTag            2023-2027
-IfcRoot     LongName                override  IfcLongName       2023-2027
+IfcRoot     Name                    override  IfcName           2026-2027
+IfcRoot     Description             override  IfcDescription    2026-2027
+IfcRoot     ObjectType              override  IfcObjectType     2026-2027
+IfcRoot     Tag                     override  IfcTag            2026-2027
+IfcRoot     LongName                override  IfcLongName       2026-2027
 
 # Escritos pelo exportador em toda entidade
-IfcRoot     GlobalId                exporter  -                 2023-2027
-IfcRoot     OwnerHistory            exporter  -                 2023-2027
+IfcRoot     GlobalId                exporter  -                 2026-2027
+IfcRoot     OwnerHistory            exporter  -                 2026-2027
 
 # Tipo predefinido de toda entidade que o tem: IFC_EXPORT_PREDEFINEDTYPE (instância ou tipo), escolhido na Classificação
 # dos Elementos (Parte II, medido de 2023 a 2027); só vale onde o esquema define o atributo (auditoria de 10/12/2026)
-IfcRoot     PredefinedType          classification  -           2023-2027
+IfcRoot     PredefinedType          classification  -           2026-2027
 
 # IfcProject (revit-ifc Release_27.x.x, Exporter.CreateProject/UpdateProject; MeasureSuite.ProjectInformation e
 # MeasureSuite.ProjectWindow). Name, LongName e Phase vêm das Informações do projeto, não de IfcName/IfcLongName.
-IfcProject  Name                    builtin   PROJECT_NUMBER    2023-2027
-IfcProject  LongName                builtin   PROJECT_NAME      2023-2027
-IfcProject  Phase                   builtin   PROJECT_STATUS    2023-2027
-IfcProject  Description             override  IfcDescription    2023-2027
+IfcProject  Name                    builtin   PROJECT_NUMBER    2026-2027
+IfcProject  LongName                builtin   PROJECT_NAME      2026-2027
+IfcProject  Phase                   builtin   PROJECT_STATUS    2026-2027
+IfcProject  Description             override  IfcDescription    2026-2027
 # ObjectType: no 2027 o IfcObjectType das Informações do projeto sai no IfcProject (medido em 12/12/2026, IFC 4.3; a
 # leitura do CreateProject indicava que não). 2023 a 2026 não medidos: ficam como estavam.
 IfcProject  ObjectType              override  IfcObjectType     2027
-IfcProject  ObjectType              none      -                 2023-2026  cause=null
-IfcProject  RepresentationContexts  exporter  -                 2023-2027
-IfcProject  UnitsInContext          exporter  -                 2023-2027
+IfcProject  ObjectType              none      -                 2026  cause=null
+IfcProject  RepresentationContexts  exporter  -                 2026-2027
+IfcProject  UnitsInContext          exporter  -                 2026-2027
 
 # Todo produto: posição e geometria escritas pelo exportador
-IfcProduct  ObjectPlacement         exporter  -                 2023-2027
-IfcProduct  Representation          exporter  -                 2023-2027
+IfcProduct  ObjectPlacement         exporter  -                 2026-2027
+IfcProduct  Representation          exporter  -                 2026-2027
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Elementos espaciais (fase C2). Lido no código do revit-ifc Release_27.x.x em 09/12/2026 (citações literais do código):
@@ -82,7 +83,7 @@ IfcSite     CompositionType         exporter  -                     2027
 # IfcBuilding das Informações do projeto (Exporter.CreateFacilityFromProjectInfo): Name ← projectInfo.BuildingName
 # (Nome do edifício, medido de 2023 a 2027 na Parte II); os outros por GetOverrideStringValue(projectInfo,
 # ["FacilityX", "BuildingX"]); LongName sem valor = Name; ElevationOfRefHeight, ElevationOfTerrain e Representation null
-IfcBuilding Name                    builtin   PROJECT_BUILDING_NAME 2023-2027
+IfcBuilding Name                    builtin   PROJECT_BUILDING_NAME 2026-2027
 IfcBuilding Description             override  FacilityDescription,BuildingDescription  2027
 IfcBuilding ObjectType              override  FacilityObjectType,BuildingObjectType    2027
 IfcBuilding LongName                override  FacilityLongName,BuildingLongName        2027  fallback=attr:Name
@@ -135,13 +136,13 @@ IfcWindow   UserDefinedPartitioningType none      -                 2027  schema
 # espaços, "_" e maiúsculas ignorados; fora da lista do IFC vira USERDEFINED; vazio = NOTDEFINED). IFC do 2025 e do 2026
 # conferidos: IFCWINDOW(...,.WINDOW.,.NOTDEFINED.,$). O UserDefinedPartitioningType nunca sai (o exportador só o escreve
 # quando ele está vazio: "string.IsNullOrEmpty" sem o "!").
-IfcWindow   PartitioningType            override  WINDOW_PARTITIONING_TYPE  2023-2026  schemas=IFC4,IFC4X3_ADD2 on=type fallback==NOTDEFINED read=original
-IfcWindow   UserDefinedPartitioningType none      -                 2023-2026  schemas=IFC4,IFC4X3_ADD2
+IfcWindow   PartitioningType            override  WINDOW_PARTITIONING_TYPE  2026  schemas=IFC4,IFC4X3_ADD2 on=type fallback==NOTDEFINED read=original
+IfcWindow   UserDefinedPartitioningType none      -                 2026  schemas=IFC4,IFC4X3_ADD2
 # Porta no 2025 e no 2026: CreateDoor recebe "hasType ? null : OperationType", então o valor (parâmetro de tipo Operation,
 # DOOR_OPERATION_TYPE ou a geometria) sai só no IfcDoorType. No 2023 sai também na porta (sem o "hasType"), mas com a
 # geometria como último recurso, que o plugin não calcula: sem linha até a medição da fase D.
-IfcDoor     OperationType               none      -                 2025-2026  schemas=IFC4,IFC4X3_ADD2 typeobject=IfcDoorType
-IfcDoor     UserDefinedOperationType    none      -                 2025-2026  schemas=IFC4,IFC4X3_ADD2 typeobject=IfcDoorType
+IfcDoor     OperationType               none      -                 2026  schemas=IFC4,IFC4X3_ADD2 typeobject=IfcDoorType
+IfcDoor     UserDefinedOperationType    none      -                 2026  schemas=IFC4,IFC4X3_ADD2 typeobject=IfcDoorType
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Objeto de tipo do IFC (plano I.17, lote T1). Lido em 11/12/2026 no revit-ifc Release_27.x.x (IFCInstanceExporter.SetTypeObject,
@@ -162,8 +163,8 @@ IfcElementType ElementType           override  IfcElementType,IfcObjectType     
 # IFC sai com o valor da geometria (ex.: SINGLE_SWING_RIGHT no IFC de fixtures/ifc/revit/2027-bimpr-IFC4x3.ifc). O
 # UserDefinedOperationType só sai com OperationType USERDEFINED e o parâmetro UserDefinedOperationType preenchido (senão volta
 # a NOTDEFINED).
-IfcDoorType    OperationType         override  Operation                         2025-2027  schemas=IFC4,IFC4X3_ADD2
-IfcDoorType    UserDefinedOperationType override UserDefinedOperationType        2025-2027  schemas=IFC4,IFC4X3_ADD2
+IfcDoorType    OperationType         override  Operation                         2026-2027  schemas=IFC4,IFC4X3_ADD2
+IfcDoorType    UserDefinedOperationType override UserDefinedOperationType        2026-2027  schemas=IFC4,IFC4X3_ADD2
 # (2025 e 2026 para a porta e 2023 a 2026 para a janela: pelo que o I.16 V2 mediu nessas versões; a fase D confere.)
 # Janela (FamilyInstanceExporter, caso IfcWindow do tipo): PartitioningType ← DoorWindowUtil.GetIFCWindowPartitioningType, o
 # parâmetro de tipo WINDOW_PARTITIONING_TYPE (espaços, "_" e caixa ignorados; fora da lista do IFC vira USERDEFINED; vazio =
@@ -173,8 +174,8 @@ IfcDoorType    UserDefinedOperationType override UserDefinedOperationType       
 # outro id, fora de Family.GetFamilySymbolIds) cujos parâmetros não acompanham o tipo visível; o IL de
 # GetIFCWindowPartitioningType na DLL instalada é igual ao do GitHub. Por isso a Rodada 5 (R5-02) viu sempre NOTDEFINED: o
 # valor só estava no tipo visível. O plugin lê o valor no símbolo original e grava nos dois (OriginalSymbols).
-IfcWindowType  PartitioningType      override  WINDOW_PARTITIONING_TYPE          2023-2027  schemas=IFC4,IFC4X3_ADD2 fallback==NOTDEFINED read=original
-IfcWindowType  UserDefinedPartitioningType none -                                2023-2027  schemas=IFC4,IFC4X3_ADD2
+IfcWindowType  PartitioningType      override  WINDOW_PARTITIONING_TYPE          2026-2027  schemas=IFC4,IFC4X3_ADD2 fallback==NOTDEFINED read=original
+IfcWindowType  UserDefinedPartitioningType none -                                2026-2027  schemas=IFC4,IFC4X3_ADD2
 
 # ---------------------------------------------------------------------------------------------------------------------
 # De/para do código (plano I.19 Z2). Lido em 11/12/2026 no revit-ifc Release_27.x.x (b8f596d, IFC 27.4.0.30) pelo inventário

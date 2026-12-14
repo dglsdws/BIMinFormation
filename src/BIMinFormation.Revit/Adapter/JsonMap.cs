@@ -1,11 +1,6 @@
 using System;
-#if REVIT2025_OR_GREATER
 using System.Text.Json;
 using System.Text.Json.Nodes;
-#else
-using System.Collections.Generic;
-using System.Web.Script.Serialization;
-#endif
 
 namespace BIMinFormation.Revit.Adapter
 {
@@ -16,7 +11,6 @@ namespace BIMinFormation.Revit.Adapter
     /// </summary>
     internal sealed class JsonMap
     {
-#if REVIT2025_OR_GREATER
         private readonly JsonObject _values;
 
         private JsonMap(JsonObject values) => _values = values;
@@ -43,38 +37,5 @@ namespace BIMinFormation.Revit.Adapter
         public void Set(string key, int value) => _values[key] = value;
 
         public override string ToString() => _values.ToJsonString();
-#else
-        private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer();
-        private readonly Dictionary<string, object> _values;
-
-        private JsonMap(Dictionary<string, object> values) => _values = values;
-
-        public static JsonMap? Parse(string json)
-        {
-            try
-            {
-                var values = Serializer.Deserialize<Dictionary<string, object>>(json);
-                return values == null ? null : new JsonMap(values);
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
-            catch (InvalidOperationException)
-            {
-                return null;
-            }
-        }
-
-        public string? GetString(string key) => _values.TryGetValue(key, out object value) ? value as string : null;
-
-        public void Set(string key, string value) => _values[key] = value;
-
-        public void Set(string key, bool value) => _values[key] = value;
-
-        public void Set(string key, int value) => _values[key] = value;
-
-        public override string ToString() => Serializer.Serialize(_values);
-#endif
     }
 }

@@ -26,8 +26,8 @@ O plugin só lê os `.ids`; nunca os altera.
 
 ## Versões
 
-- Revit 2023.1, 2025, 2026 e 2027.
-- IFC2X3, IFC4 e IFC4X3_ADD2. O IFC 4.3 com quantidades sai do Revit 2026 em diante (Vista de Transferência de Projeto).
+- Revit 2026 e 2027. O Revit 2023.1 e o 2025 ficam na versão 0.9.5.
+- IFC2X3, IFC4 e IFC4X3_ADD2 (o IFC 4.3 com quantidades, na Vista de Transferência de Projeto).
 
 ## Instalar
 
@@ -39,14 +39,14 @@ pergunta sobre o add-in não assinado. Também há um `.zip` para instalar copia
 ## Compilar a partir do código
 
 1. Instale o [SDK .NET 10](https://dotnet.microsoft.com/download) (Windows).
-2. Compile para o ano do Revit (`2023`, `2025`, `2026` ou `2027`):
+2. Compile para o ano do Revit (`2026` ou `2027`):
 
    ```powershell
    dotnet build src\BIMinFormation.Revit\BIMinFormation.Revit.csproj -c Release -p:RevitVersion=2027
    ```
 
-3. Com o Revit fechado, copie de `src\BIMinFormation.Revit\bin\R2027\Release\<framework>\` (`net48` no 2023,
-   `net8.0-windows` no 2025 e 2026, `net10.0-windows` no 2027) para `%AppData%\Autodesk\Revit\Addins\2027\`:
+3. Com o Revit fechado, copie de `src\BIMinFormation.Revit\bin\R2027\Release\<framework>\` (`net8.0-windows`
+   no 2026, `net10.0-windows` no 2027) para `%AppData%\Autodesk\Revit\Addins\2027\`:
    o `BIMinFormation.addin` na pasta do ano e as `.dll` numa subpasta `BIMinFormation\`.
 
 ## Licença

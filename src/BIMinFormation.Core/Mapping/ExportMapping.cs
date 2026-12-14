@@ -33,7 +33,7 @@ namespace BIMinFormation.Core.Mapping
         public static string Describe(MappingFormat format) =>
             format == MappingFormat.PerPropertySet
                 ? Tr.T("Revit 2027 (um grupo por conjunto)")
-                : Tr.T("Revit 2023 a 2026 (um grupo por entidade)");
+                : Tr.T("Revit 2026 (um grupo por entidade)");
     }
 
     /// <summary>A user property set property as the exporter will write it for an entity.</summary>

@@ -27,8 +27,8 @@ The add-in only reads the `.ids` files; it never changes them.
 
 ## Versions
 
-- Revit 2023.1, 2025, 2026 and 2027.
-- IFC2X3, IFC4 and IFC4X3_ADD2. IFC 4.3 with quantities requires Revit 2026 or newer (IFC4x3 Design Transfer View).
+- Revit 2026 and 2027. Revit 2023.1 and 2025 stay on version 0.9.5.
+- IFC2X3, IFC4 and IFC4X3_ADD2 (IFC 4.3 with quantities, IFC4x3 Design Transfer View).
 
 ## Install
 
@@ -40,14 +40,14 @@ add-in. There is also a `.zip` to install by copying a folder (instructions insi
 ## Build from source
 
 1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download) (Windows).
-2. Build for the Revit year (`2023`, `2025`, `2026` or `2027`):
+2. Build for the Revit year (`2026` or `2027`):
 
    ```powershell
    dotnet build src\BIMinFormation.Revit\BIMinFormation.Revit.csproj -c Release -p:RevitVersion=2027
    ```
 
-3. With Revit closed, copy from `src\BIMinFormation.Revit\bin\R2027\Release\<framework>\` (`net48` for 2023,
-   `net8.0-windows` for 2025 and 2026, `net10.0-windows` for 2027) to `%AppData%\Autodesk\Revit\Addins\2027\`:
+3. With Revit closed, copy from `src\BIMinFormation.Revit\bin\R2027\Release\<framework>\` (`net8.0-windows`
+   for 2026, `net10.0-windows` for 2027) to `%AppData%\Autodesk\Revit\Addins\2027\`:
    `BIMinFormation.addin` into the year folder and the `.dll` files into a `BIMinFormation\` subfolder.
 
 ## License

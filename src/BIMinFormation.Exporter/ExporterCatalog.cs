@@ -89,7 +89,7 @@ namespace BIMinFormation.Exporter
 
         public IReadOnlyCollection<string> MvdNames => _mvdEntities.Keys;
 
-        public static IReadOnlyList<int> AvailableYears { get; } = new[] { 2023, 2025, 2026, 2027 };
+        public static IReadOnlyList<int> AvailableYears { get; } = new[] { 2026, 2027 };
 
         public static ExporterCatalog For(int year) => Cache.GetOrAdd(year, Load);
 
@@ -118,8 +118,8 @@ namespace BIMinFormation.Exporter
         }
 
         /// <summary>
-        /// The IFC 4.3 of this version writes quantities: from 2026 on (IFC4x3 Design Transfer View). 2025 only has the
-        /// Reference View, which writes no quantities (checked in 25.5.10), and 2023.1/2024 only the experimental 4.3.
+        /// The IFC 4.3 of this version writes quantities: from 2026 on (IFC4x3 Design Transfer View; earlier versions, no
+        /// longer supported, had only the Reference View or the experimental 4.3).
         /// </summary>
         public bool Ifc4x3WithQuantities => Year >= 2026 && CanExport(IfcSchemaVersion.Ifc4X3Add2);
 

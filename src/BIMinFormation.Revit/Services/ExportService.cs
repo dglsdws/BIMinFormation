@@ -89,23 +89,6 @@ namespace BIMinFormation.Revit.Services
                   + Tr.T("escada e solto. Use Limpar classificação na janela Elementos.");
         }
 
-        /// <summary>
-        /// Revit 2023 only: the exporter writes a project address of several lines (Enter in the address editor) as a single
-        /// IfcPostalAddress.AddressLines entry with the lines glued together ("Rua A, 100Centro"); 2025 and newer keep one
-        /// entry per line (measured in MeasureSuite.MultiLineAddress). IDS cannot check IfcPostalAddress, so nothing fails:
-        /// the warning only suggests writing the address on one line. The plugin does not change the field (user decision,
-        /// 08/12/2026).
-        /// </summary>
-        public static string? AddressWarning(Document document)
-        {
-            if (ModelReader.RevitYear != 2023) return null;
-            string address = (document.ProjectInformation?.get_Parameter(BuiltInParameter.PROJECT_ADDRESS)?.AsString() ?? "").Trim();
-            return address.IndexOf('\n') < 0 && address.IndexOf('\r') < 0
-                ? null
-                : Tr.T("O endereço do projeto (Informações do projeto) tem mais de uma linha: o exportador do Revit 2023 junta as ")
-                  + Tr.T("linhas sem separador no IFC (\"Rua A, 100Centro\"). Escreva o endereço numa linha só, separando as partes por vírgula.");
-        }
-
         private static string Parameters(PluginContext context) =>
             string.IsNullOrEmpty(context.Profile.ParametersFile) ? ParameterWriter.DefaultParametersFile : context.Profile.ParametersFile!;
 
@@ -209,7 +192,6 @@ namespace BIMinFormation.Revit.Services
             setup.MappingWarnings.AddRange(file.Warnings);
             if (MultistoryWarning(document) is { } stairs) setup.MappingWarnings.Add(stairs);
             if (RunsWarning(document) is { } runs) setup.MappingWarnings.Add(runs);
-            if (AddressWarning(document) is { } address) setup.MappingWarnings.Add(address);
             if (!setup.CanExport) return setup;
 
             RefreshDerived(document, context);

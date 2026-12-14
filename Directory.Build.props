@@ -18,11 +18,11 @@
   </PropertyGroup>
 
   <!--
-    Versão do Revit dos projetos do add-in (dotnet build -p:RevitVersion=2025). Cada versão tem a sua pasta de
+    Versão do Revit dos projetos do add-in (dotnet build -p:RevitVersion=2026; 2026 ou 2027). Cada versão tem a sua pasta de
     obj/bin e o seu arquivo de travamento de pacotes; as bibliotecas netstandard2.0 são as mesmas para todas.
   -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'BIMinFormation.Revit' or '$(MSBuildProjectName)' == 'BIMinFormation.Revit.Harness'">
-    <RevitVersion Condition="'$(RevitVersion)' == ''">2023</RevitVersion>
+    <RevitVersion Condition="'$(RevitVersion)' == ''">2027</RevitVersion>
     <BaseIntermediateOutputPath>obj\R$(RevitVersion)\</BaseIntermediateOutputPath>
     <BaseOutputPath>bin\R$(RevitVersion)\</BaseOutputPath>
     <NuGetLockFilePath>packages.R$(RevitVersion).lock.json</NuGetLockFilePath>

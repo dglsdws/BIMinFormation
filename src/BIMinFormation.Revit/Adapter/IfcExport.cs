@@ -52,7 +52,6 @@ namespace BIMinFormation.Revit.Adapter
 
             return Export(document, folder, name, options, prepare: document =>
             {
-#if REVIT2026_OR_GREATER
                 // 2026: the exporter ignores these three options and reads quantities, common sets and Revit sets from the session
                 // parameter template, which the export window fills from the configuration (2027 without a named template reads the
                 // options again; filling it does no harm)
@@ -63,7 +62,6 @@ namespace BIMinFormation.Revit.Adapter
                 // the session template may keep these on from an earlier export by hand (report of 14/12/2026, 2.1)
                 template.ExportRevitMaterialParameters = false;
                 template.ExportRevitSchedules = false;
-#endif
 #if REVIT2027
                 // 2027: the user sets come from the document; written only during the export (the transaction is rolled back)
                 if (propertySetsFile != null) Revit2027Export.WriteUserPropertySets(document, propertySetsFile);

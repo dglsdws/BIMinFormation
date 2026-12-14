@@ -68,7 +68,6 @@ namespace BIMinFormation.Revit.UI
 
         private static bool RevitDark()
         {
-#if REVIT2025_OR_GREATER
             try
             {
                 return Autodesk.Revit.UI.UIThemeManager.CurrentTheme == Autodesk.Revit.UI.UITheme.Dark;
@@ -77,9 +76,6 @@ namespace BIMinFormation.Revit.UI
             {
                 return false; // outside Revit (tests)
             }
-#else
-            return false;
-#endif
         }
 
         /// <summary>Reads the theme from the settings (at load, after Settings, when Revit changes its theme).</summary>

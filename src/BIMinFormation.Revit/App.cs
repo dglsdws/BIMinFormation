@@ -73,13 +73,11 @@ namespace BIMinFormation.Revit
                 AddButton<SettingsCommand>(Push, assembly, Tr.N("Configurações"), "configuracoes",
                     Tr.N("Escolhe a fonte dos .ids (um arquivo ou uma pasta) e mostra o que foi encontrado. Também gera o arquivo de PropertySets avulso e limpa parâmetros."));
                 AddButton<AboutCommand>(Push, assembly, Tr.N("Sobre"), "sobre", Tr.N("Versão, autoria e licença do BIMinFormation."));
-#if REVIT2025_OR_GREATER
                 application.ThemeChanged += (sender, e) =>
                 {
                     UI.RibbonIcons.Refresh(); // Revit light/dark theme
                     UI.UiKit.ThemeChanged(); // the plugin windows follow it with "Seguir o Revit" (plan, I.15 U6)
                 };
-#endif
                 UI.UiKit.LoadTheme();
 
                 Adapter.ModelCache.Subscribe(application.ControlledApplication);

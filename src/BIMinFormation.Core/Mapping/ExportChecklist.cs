@@ -37,18 +37,10 @@ namespace BIMinFormation.Core.Mapping
                         items.Add(Tr.T("Versão IFC: IFC 4.3 Vista de Transferência de Projeto. O Revit ") + exporter.Year
                                   + Tr.T(" grava IFC4X3_ADD2 com quantidades; a Vista de Referência não grava quantidades."));
                     }
-                    else if (exporter.Year >= 2025 && exporter.CanExport(schema))
-                    {
-                        items.Add(Tr.T("Versão IFC: o Revit ") + exporter.Year + Tr.T(" tem só a Vista de Referência IFC4.3, que grava IFC4X3_ADD2 ")
-                                  + Tr.T("mas não grava quantidades (Qto_); para entregar, exporte do Revit 2026 ou mais novo."));
-                    }
                     else
                     {
-                        items.Add(exporter.CanExport(schema)
-                            ? Tr.T("Versão IFC: IFC 4.3. Atenção: o exportador do Revit 2023 grava o cabeçalho IFC4X3 (não IFC4X3_ADD2) ")
-                              + Tr.T("e não exporta quantidades no 4.3 experimental; para entregar, use o Revit 2026 ou mais novo.")
-                            : Tr.T("Versão IFC: o Revit ") + exporter.Year + Tr.T(" não exporta IFC 4.3 (IFC4X3_ADD2). Exporte de uma versão ")
-                              + Tr.T("do Revit que tenha essa opção; o arquivo de PropertySets gerado continua válido."));
+                        items.Add(Tr.T("Versão IFC: o Revit ") + exporter.Year + Tr.T(" não exporta IFC 4.3 (IFC4X3_ADD2). Exporte de uma versão ")
+                                  + Tr.T("do Revit que tenha essa opção; o arquivo de PropertySets gerado continua válido."));
                     }
 
                     break;

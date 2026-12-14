@@ -27,7 +27,7 @@ namespace BIMinFormation.Core.Mapping
         /// <summary>User PropertySets file; <c>null</c> when the specifications only ask for standard sets.</summary>
         public string? PropertySetsFile { get; private set; }
 
-        /// <summary>Reasons not to export (e.g. IFC 4.3 in Revit 2023).</summary>
+        /// <summary>Reasons not to export (e.g. a schema this exporter does not write).</summary>
         public List<string> Problems { get; } = new List<string>();
 
         /// <summary>Mapping warnings: requirements the PropertySets file cannot meet (type conflict, no output).</summary>
@@ -115,26 +115,14 @@ namespace BIMinFormation.Core.Mapping
                 // the Design Transfer View, with quantities; it also drops the sets outside its certified list
                 // (Pset_DoorWindowGlazingType…), which the mapping puts in user sets (ExporterCatalog.WritesInExportView)
                 IfcSchemaVersion.Ifc2X3 or IfcSchemaVersion.Ifc4 => ExporterCatalog.ExportVersion(schema),
-                // 2026+: IFC4x3 writes IFC4X3_ADD2 with quantities; 2025: only the Reference View (no quantities);
-                // 2023.1/2024: experimental (IFC4X3 header)
-                IfcSchemaVersion.Ifc4X3Add2 when exporter.Year >= 2025 => "IFC4x3",
+                // 2026 and 2027: IFC4x3 writes IFC4X3_ADD2 with quantities
+                IfcSchemaVersion.Ifc4X3Add2 => "IFC4x3",
                 _ => null,
             };
 
             if (version == null)
             {
-                setup.Problems.Add(Tr.T("As fichas pedem IFC 4.3 (IFC4X3_ADD2), que o Revit ") + exporter.Year + Tr.T(" não entrega: ")
-                                   + (exporter.CanExport(schema)
-                                       ? Tr.T("o 4.3 experimental grava o cabeçalho IFC4X3 e não exporta quantidades.")
-                                       : Tr.T("esta versão não tem IFC 4.3."))
-                                   + Tr.T(" Exporte do Revit 2026 ou mais novo."));
-            }
-            else if (schema == IfcSchemaVersion.Ifc4X3Add2 && setup.BaseQuantities && !exporter.Ifc4x3WithQuantities)
-            {
-                setup.Problems.Add(Tr.T("As fichas pedem quantidades (Qto_), e o Revit ") + exporter.Year + Tr.T(" exporta IFC 4.3 só na Vista ")
-                                   + Tr.T("de Referência, que não grava quantidades. Exporte do Revit 2026 ou mais novo (Vista de ")
-                                   + Tr.T("Transferência de Projeto IFC4x3)."));
-                version = null;
+                setup.Problems.Add(Tr.T("O exportador do Revit ") + exporter.Year + Tr.T(" não exporta ") + schema + ".");
             }
             else if (!exporter.IfcVersions.Contains(version))
             {

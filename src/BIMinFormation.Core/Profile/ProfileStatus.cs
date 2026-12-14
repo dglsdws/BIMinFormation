@@ -113,21 +113,7 @@ namespace BIMinFormation.Core.Profile
                     messages.Add(Tr.T("O esquema alvo ") + Name(schema.Value) + Tr.T(" não está entre os declarados nos .ids."));
                 }
 
-                if (schema.Value == IfcSchemaVersion.Ifc4X3Add2 && exporter.Year < 2025 && exporter.CanExport(schema.Value))
-                {
-                    // 2023.1/2024: only the experimental 4.3 (IFC4X3 header, no quantities; checked in 2023.1)
-                    messages.Add(Tr.T("O exportador do Revit ") + exporter.Year + " (" + exporter.ExporterVersion + Tr.T(") só tem o IFC 4.3 ")
-                                 + Tr.T("experimental: grava o cabeçalho IFC4X3 (não IFC4X3_ADD2) e não exporta quantidades. O plugin ajuda ")
-                                 + Tr.T("a preencher e a pré-validar, mas o IFC entregável precisa do Revit 2026 ou mais novo."));
-                }
-                else if (schema.Value == IfcSchemaVersion.Ifc4X3Add2 && exporter.CanExport(schema.Value) && !exporter.Ifc4x3WithQuantities)
-                {
-                    // 2025: IFC 4.3 only has the Reference View, which writes no quantities (checked in 25.5.10)
-                    messages.Add(Tr.T("O Revit ") + exporter.Year + Tr.T(" exporta IFC 4.3 só na Vista de Referência, que não grava quantidades ")
-                                 + Tr.T("(Qto_). O plugin ajuda a preencher e a pré-validar, mas o IFC entregável precisa do Revit 2026 ou ")
-                                 + Tr.T("mais novo (Vista de Transferência de Projeto IFC4x3)."));
-                }
-                else if (!exporter.CanExport(schema.Value))
+                if (!exporter.CanExport(schema.Value))
                 {
                     messages.Add(Tr.T("O exportador do Revit ") + exporter.Year + " (" + exporter.ExporterVersion + Tr.T(") não exporta ")
                                  + Name(schema.Value) + Tr.T(". O plugin ajuda a preencher e a pré-validar, mas o IFC ")
@@ -144,8 +130,7 @@ namespace BIMinFormation.Core.Profile
         }
 
         /// <summary>
-        /// The newest of the versions that this Revit exports in full (IFC 4.3 with quantities only from 2026; 2023.1 has the
-        /// experimental one and 2025 only the Reference View); when none, the newest.
+        /// The newest of the versions that this Revit exports in full (IFC 4.3 with quantities); when none, the newest.
         /// </summary>
         public static IfcSchemaVersion Automatic(IReadOnlyList<IfcSchemaVersion> versions, ExporterCatalog exporter) =>
             versions.Where(v => exporter.CanExport(v) && (v != IfcSchemaVersion.Ifc4X3Add2 || exporter.Ifc4x3WithQuantities))

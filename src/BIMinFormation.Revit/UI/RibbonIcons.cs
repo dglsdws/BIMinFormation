@@ -29,11 +29,7 @@ namespace BIMinFormation.Revit.UI
 
         private static bool Dark()
         {
-#if REVIT2025_OR_GREATER
             return UIThemeManager.CurrentTheme == UITheme.Dark;
-#else
-            return false;
-#endif
         }
 
         private static void Apply(PushButton button, string name, bool dark)

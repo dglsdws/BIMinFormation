@@ -137,7 +137,7 @@ namespace BIMinFormation.Revit.UI
             Fill(project);
             new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested,
                 Tr.T("Protocolos costumam pedir que o IFC não leve informação além da exigida. No Revit 2027 saem só os conjuntos e ")
-                + Tr.T("as propriedades padrão pedidos; do 2023 ao 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
+                + Tr.T("as propriedades padrão pedidos; no 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
                 + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem.")
                 + Tr.T(" O que você preencheu num Pset_ padrão também sai."));
 
