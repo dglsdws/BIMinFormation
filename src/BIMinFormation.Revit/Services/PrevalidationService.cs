@@ -16,6 +16,17 @@ namespace BIMinFormation.Revit.Services
             var model = Adapter.ModelReader.ModelElements(document);
             var infos = model.Concat(Adapter.ModelReader.Storeys(document, model)).ToDictionary(e => e.Id.IdValue().ToString(),
                 e => new ElementInfo { Name = e.Name, Category = e.Category?.Name ?? "" });
+            // the IFC type object of each Revit type (plan, I.17 lot T): "Family: Type", with the category of its elements
+            foreach (var group in model.Where(e => e.GetTypeId() != ElementId.InvalidElementId).GroupBy(e => e.GetTypeId().IdValue()))
+            {
+                if (!(document.GetElement(group.Key.ToElementId()) is ElementType type)) continue;
+                infos[group.Key + Adapter.ModelReader.TypeSuffix] = new ElementInfo
+                {
+                    Name = string.IsNullOrEmpty(type.FamilyName) ? type.Name : type.FamilyName + ": " + type.Name,
+                    Category = group.First().Category?.Name ?? "",
+                };
+            }
+
             var project = document.ProjectInformation;
             if (project != null)
             {
@@ -98,7 +109,8 @@ namespace BIMinFormation.Revit.Services
             {
                 var requirements = e.Requirements.Select(r =>
                 {
-                    if (r.Status == CheckStatus.Pass) return r;
+                    // a failure of the exporter's copy (the IfcSlab of a roof): the element's entity explains nothing
+                    if (r.Status == CheckStatus.Pass || r.CopyEntity != null) return r;
                     string? conflict = Conflict(e.Element, r.Facet) ?? NotApplicable(e.Element, r.Facet)
                                        ?? (r.Facet is PropertyFacet { PropertySet: SimpleValue qto, BaseName: SimpleValue quantity }
                                            ? context.DroppedWeight(e.Element.Entity, qto.Text, quantity.Text) : null);

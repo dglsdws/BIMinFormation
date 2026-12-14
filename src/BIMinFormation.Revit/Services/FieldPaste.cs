@@ -17,6 +17,9 @@ namespace BIMinFormation.Revit.Services
 
         /// <summary>Name and Tag identify the element: out of Paste, unchecked in Paste special (decision of 10/12/2026).</summary>
         public bool Identifies { get; set; }
+
+        /// <summary>An IfcBoolean or IfcLogical line: shown as Sim/Não in the paste, as in the grid (plan, I.25 A2 item 6).</summary>
+        public bool Logical { get; set; }
     }
 
     /// <summary>
@@ -75,7 +78,7 @@ namespace BIMinFormation.Revit.Services
     /// <summary>Copy and paste of the fields of an item (plan, I.11 F4).</summary>
     internal static class FieldPaste
     {
-        private static string Lines(string? text) => (text ?? "").Replace("\r\n", "\n");
+        private static string Lines(string? text) => FieldService.Lines(text);
 
         /// <summary>
         /// The values filled in the item shown: only values (several elements: only the common ones), not what is read-only,
@@ -100,6 +103,7 @@ namespace BIMinFormation.Revit.Services
                     Ifc = item.Ifc,
                     Value = value,
                     Identifies = item.GroupKey == "\u0001" + Core.Fields.FieldGroup.Attributes && (item.Ifc == "Name" || item.Ifc == "Tag"),
+                    Logical = LogicalText.IsLogical(item),
                 });
             }
 
@@ -172,7 +176,7 @@ namespace BIMinFormation.Revit.Services
             }
 
             string text = value.Trim().Replace(',', '.');
-            bool number = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+            bool number = Rules.ValueMatcher.TryParseNumber(text, out _); // finite, no "NaN" nor "Infinity" (EC-02)
             if (item.Spec == "length" && !number) return Tr.T("tipo de dado incompatível (comprimento, em metros)");
             var kind = IfcDataTypes.Classify(dataType);
             if (kind == IfcValueKind.Integer && !long.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _))

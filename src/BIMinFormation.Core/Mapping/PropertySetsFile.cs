@@ -161,8 +161,7 @@ namespace BIMinFormation.Core.Mapping
 
         private static string TypeEntity(string entity, IfcSchemaCatalog catalog)
         {
-            var type = catalog.Entity(entity + "Type") ?? catalog.Entity(entity + "Style");
-            return type?.Name ?? entity;
+            return catalog.TypeEntityOf(entity) ?? entity;
         }
     }
 }

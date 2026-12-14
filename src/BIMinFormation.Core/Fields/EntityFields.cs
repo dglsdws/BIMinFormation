@@ -52,6 +52,12 @@ namespace BIMinFormation.Core.Fields
 
         /// <summary>A requirement of the .ids outside the standard: it follows the fill service (plugin parameter).</summary>
         Requirement,
+
+        /// <summary>
+        /// No line in the paths file, but the exporter's code writes the attribute (inventory, plan I.19 Z3): read only, to be
+        /// checked in the IFC.
+        /// </summary>
+        Unmapped,
     }
 
     /// <summary>One field of an IFC entity: an attribute, a standard property or a requirement of the .ids.</summary>
@@ -91,6 +97,21 @@ namespace BIMinFormation.Core.Fields
         public PlannedRequirement? Requirement { get; internal set; }
 
         public bool IsRequired => Requirement != null;
+
+        /// <summary>
+        /// <see cref="FieldSource.NotExported"/> with no line, and the exporter's code writes the attribute nowhere (inventory
+        /// of the year, plan I.19 Z3).
+        /// </summary>
+        public bool ProvenNotWritten { get; internal set; }
+
+        /// <summary>
+        /// The standard parameter of a property (installed, or from the exporter's definition: see
+        /// <see cref="StandardParameter.IsInstalled"/>); <c>null</c> for attributes and when there is none.
+        /// </summary>
+        public StandardParameter? Standard { get; internal set; }
+
+        /// <summary>The exporter's calculator for an empty property (its definition, plan I.19 Z4), or <c>null</c>.</summary>
+        public string? ExporterCalculator { get; internal set; }
 
         /// <summary>The value can be given in the window.</summary>
         public bool IsEditable => Source is FieldSource.BuiltIn or FieldSource.Override or FieldSource.StandardParameter or FieldSource.Requirement
@@ -156,6 +177,13 @@ namespace BIMinFormation.Core.Fields
                     _ => FieldSource.NotExported,
                 };
                 if (structure && field.Source is FieldSource.BuiltIn or FieldSource.Override) field.Source = FieldSource.NotExported;
+                // no line: the inventory of the exporter's code decides (plan I.19 Z3); years without one stay as they were
+                if (path == null && ExporterMap.For(exporter.Year) is { } map)
+                {
+                    if (map.Writes(schema, entity, attribute.Name)) field.Source = FieldSource.Unmapped;
+                    else field.ProvenNotWritten = true;
+                }
+
                 fields.Add(field);
             }
 
@@ -168,10 +196,19 @@ namespace BIMinFormation.Core.Fields
                 bool quantity = set.IsQuantitySet || set.Name.StartsWith("Qto_", StringComparison.Ordinal);
                 foreach (var property in set.Properties)
                 {
-                    var parameter = exporter.FindStandardParameter(set.Name, property.Name, ParameterScope.Instance)
-                                    ?? exporter.FindStandardParameter(set.Name, property.Name, ParameterScope.Type);
+                    // installed by Revit, or (plan I.19 Z4) the name the exporter's own definition reads, created by the plugin
+                    var parameter = quantity
+                        ? exporter.FindStandardParameter(set.Name, property.Name, ParameterScope.Instance)
+                          ?? exporter.FindStandardParameter(set.Name, property.Name, ParameterScope.Type)
+                        : ExporterMap.FindStandardParameter(schema, exporter, set.Name, property.Name);
+                    var map = quantity ? null : ExporterMap.For(exporter.Year);
+                    var definition = map?.Property(schema, set.Name, property.Name);
                     fields.Add(new EntityField
                     {
+                        Standard = parameter,
+                        ExporterCalculator = definition?.Calculator,
+                        // the exporter defines no such property in this schema: it never writes it in its standard set
+                        ProvenNotWritten = parameter == null && map != null && definition == null,
                         Group = quantity ? FieldGroup.Quantities : FieldGroup.PropertySets,
                         Source = quantity ? FieldSource.ExporterQuantity
                             : parameter != null ? FieldSource.StandardParameter : FieldSource.NotExported,

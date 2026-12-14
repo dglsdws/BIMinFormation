@@ -43,6 +43,7 @@ namespace BIMinFormation.Revit.UI
             _panel.ContextChanged = LinksSaved;
             Controls.Add(_panel);
             _panel.ShowSummaryLine(true); // no list here: the situation and the legend above the fields (plan, I.10 F2)
+            _panel.PendingChanged += pending => Host.UpdateTabTitle(this, pending); // plan, I.18 lot X5
             _panel.Show(ProjectService.Build(document, context));
         }
 

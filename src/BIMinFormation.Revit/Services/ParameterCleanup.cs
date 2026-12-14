@@ -23,6 +23,9 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Specifications in use (applied to some element) that keep the parameter in the mapping.</summary>
         public IReadOnlyList<string> UsedBy { get; set; } = Array.Empty<string>();
 
+        /// <summary>Filled and read by the exporter, although no specification in use asks for it.</summary>
+        public bool Exported { get; set; }
+
         /// <summary>Elements and types with a value in the parameter.</summary>
         public int WithValue { get; set; }
     }
@@ -52,9 +55,21 @@ namespace BIMinFormation.Revit.Services
                 }
             }
 
-            var mapped = context.Mapping.Entities.SelectMany(context.Mapping.For).Where(p => p.ParameterGuid != null)
-                .GroupBy(p => p.ParameterGuid!.Value)
-                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(p => p.Specification).Distinct().OrderBy(s => s).ToList());
+            // in use by name, not by GUID (plan I.22): standard parameters never enter the mapping, and the GUID of one name
+            // may differ from what the current schema would ask for
+            var used = UsedNames(context);
+            var exported = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (set, property) in ExportService.FilledStandardProperties(document, context))
+            {
+                exported.Add(set + "." + property);
+                exported.Add(set + "." + property + "[Type]");
+            }
+
+            foreach (var path in AttributePaths.All.Where(p => p.Kind == AttributePathKind.Override && p.Detail != null))
+            {
+                exported.Add(path.Detail!);
+                exported.Add(path.Detail + "[Type]");
+            }
             // Pset_Address.AddressLines: the Export button keeps the project address there (IFC 4.3 in 2027) without a
             // specification, so no mapping holds it; it is in use, not a leftover
             Guid? address = PluginContext.Installed.Request("Pset_Address.AddressLines")?.Guid;
@@ -70,7 +85,8 @@ namespace BIMinFormation.Revit.Services
                     Id = shared.Id,
                     Guid = shared.GuidValue,
                     Name = shared.Name,
-                    UsedBy = mapped.TryGetValue(shared.GuidValue, out var usedBy) ? usedBy
+                    Exported = withValue > 0 && exported.Contains(shared.Name),
+                    UsedBy = used.TryGetValue(shared.Name, out var usedBy) ? usedBy.ToList()
                         : shared.GuidValue == address ? new[] { Tr.T("endereço do projeto (Exportar IFC, IFC 4.3)") }
                         : Array.Empty<string>(),
                     WithValue = withValue,
@@ -78,6 +94,42 @@ namespace BIMinFormation.Revit.Services
             }
 
             return result.OrderBy(c => c.InMapping).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        /// <summary>Parameter names the specifications in use read, with the specifications.</summary>
+        private static Dictionary<string, SortedSet<string>> UsedNames(PluginContext context)
+        {
+            var used = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+            void Use(string parameter, string specification)
+            {
+                foreach (string name in new[] { parameter, parameter + "[Type]" })
+                {
+                    if (!used.TryGetValue(name, out var list)) used[name] = list = new SortedSet<string>(StringComparer.CurrentCulture);
+                    list.Add(specification);
+                }
+            }
+
+            foreach (var mapped in context.Mapping.Entities.SelectMany(context.Mapping.For)) Use(mapped.Parameter, mapped.Specification);
+            foreach (var specification in context.Profile.MappedSpecifications(context.Library.Specifications))
+            {
+                foreach (var facet in specification.Requirements.Facets.Concat(specification.Applicability.Facets))
+                {
+                    if (facet is PropertyFacet { PropertySet: SimpleValue set, BaseName: SimpleValue property })
+                    {
+                        Use(set.Text + "." + property.Text, specification.Name);
+                    }
+                    else if (facet is AttributeFacet { Name: SimpleValue attribute })
+                    {
+                        foreach (var path in AttributePaths.All.Where(p => p.Kind == AttributePathKind.Override && p.Detail != null
+                                                                           && p.Attribute == attribute.Text))
+                        {
+                            Use(path.Detail!, specification.Name);
+                        }
+                    }
+                }
+            }
+
+            return used;
         }
 
         /// <summary>GUIDs in the plugin shared parameter file (PARAM lines).</summary>

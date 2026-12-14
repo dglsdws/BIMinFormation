@@ -30,13 +30,23 @@ namespace BIMinFormation.Exporter
         /// <summary>IFC type from the description (e.g. <c>IfcBoolean</c>, <c>PEnum_ElementStatus</c>); <c>null</c> if empty.</summary>
         public string? IfcType { get; }
 
-        public StandardParameter(ParameterScope scope, string propertySet, string property, string revitDataType, string? ifcType)
+        /// <summary>
+        /// Not installed by Revit: the name and the exporter <c>PropertyType</c> come from the exporter's own Pset definition
+        /// (inventory, plan I.19 Z4), and the plugin creates the parameter with that type. <c>null</c> = installed.
+        /// </summary>
+        public string? ExporterPropertyType { get; }
+
+        public bool IsInstalled => ExporterPropertyType == null;
+
+        public StandardParameter(ParameterScope scope, string propertySet, string property, string revitDataType, string? ifcType,
+            string? exporterPropertyType = null)
         {
             Scope = scope;
             PropertySet = propertySet;
             Property = property;
             RevitDataType = revitDataType;
             IfcType = ifcType;
+            ExporterPropertyType = exporterPropertyType;
         }
 
         public string ParameterName => PropertySet + "." + Property + (Scope == ParameterScope.Type ? "[Type]" : "");
@@ -124,6 +134,31 @@ namespace BIMinFormation.Exporter
 
         public bool MvdHasPropertySet(string mvd, string propertySet) =>
             _mvdSets.TryGetValue(mvd, out var set) && set.Contains(propertySet);
+
+        /// <summary>
+        /// The <c>IFCVersion</c> the plugin exports a schema with (see <c>ExportSetup</c>): IFC2x3 Coordination View 2.0, IFC4
+        /// Design Transfer View, IFC4x3. <c>null</c> for another schema.
+        /// </summary>
+        public static string? ExportVersion(IfcSchemaVersion schema) => schema switch
+        {
+            IfcSchemaVersion.Ifc2X3 => "IFC2x3CV2",
+            IfcSchemaVersion.Ifc4 => "IFC4DTV",
+            IfcSchemaVersion.Ifc4X3Add2 => "IFC4x3",
+            _ => null,
+        };
+
+        /// <summary>
+        /// The exporter writes this standard set in the view the plugin exports the schema with: revit-ifc Release_27.x.x
+        /// (<c>ExporterInitializer_PsetDef</c>, <c>AllowPsetToBeCreated</c>) only creates the sets of the certified list of the
+        /// view (<c>IFCCertifiedEntitiesAndPSets.json</c>, the MVDPSET lines of the catalog); a view without a list writes all.
+        /// The IFC check of 11/12/2026 showed it: the IFC4 Design Transfer View left Pset_DoorWindowGlazingType,
+        /// Pset_CoveringFlooring and Pset_SanitaryTerminalTypeToiletPan out, and the IFC4x3 wrote them.
+        /// </summary>
+        public bool WritesInExportView(IfcSchemaVersion schema, string propertySet)
+        {
+            string? view = ExportVersion(schema)?.ToUpperInvariant();
+            return view == null || !_mvdSets.TryGetValue(view, out var sets) || sets.Count == 0 || sets.Contains(propertySet);
+        }
 
         private static string Key(ParameterScope scope, string propertySet, string property) =>
             (scope == ParameterScope.Type ? "T" : "I") + "\t" + propertySet + "\t" + property;

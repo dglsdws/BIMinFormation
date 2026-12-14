@@ -36,6 +36,12 @@ namespace BIMinFormation.Revit
 
         public int DataHeight { get; set; }
 
+        /// <summary>
+        /// Width of the list on the left of the Spatial Elements and Elements tabs (pixels, plan I.16 V1); the two tabs share
+        /// it; 0 = the default.
+        /// </summary>
+        public int DataListWidth { get; set; }
+
         /// <summary>Filter of the field panels (plan, I.15 U3): <c>required</c>, <c>pending</c> or <c>all</c>; the three tabs share it.</summary>
         public string FieldFilter { get; set; } = "required";
 
@@ -89,6 +95,10 @@ namespace BIMinFormation.Revit
                             settings.DataHeight = height;
                         }
                     }
+                    else if (key == "dataListWidth" && int.TryParse(value, out int listWidth) && listWidth > 0)
+                    {
+                        settings.DataListWidth = listWidth;
+                    }
                     else if (key == "fieldFilter" && (value == "required" || value == "pending" || value == "all"))
                     {
                         settings.FieldFilter = value;
@@ -115,6 +125,7 @@ namespace BIMinFormation.Revit
         {
             var lines = new List<string> { "idsFolder=" + (IdsFolder ?? ""), "idsFile=" + (IdsFile ?? ""), "language=" + Language, "showNotExported=" + (ShowNotExported ? "true" : "false"),
                 "dataTab=" + (DataTab ?? ""), "dataSize=" + (DataWidth > 0 && DataHeight > 0 ? DataWidth + "x" + DataHeight : ""),
+                "dataListWidth=" + (DataListWidth > 0 ? DataListWidth.ToString() : ""),
                 "fieldFilter=" + FieldFilter, "theme=" + Theme };
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             File.WriteAllLines(FilePath, lines, new UTF8Encoding(false));

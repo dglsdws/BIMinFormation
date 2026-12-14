@@ -31,7 +31,7 @@ namespace BIMinFormation.Revit.Adapter
 
         private static ExporterCatalog Load()
         {
-            string year = typeof(Document).Assembly.GetName().Version is { } v && v.Major >= 20 ? (2000 + v.Major).ToString() : "2023";
+            string year = ModelReader.RevitYear.ToString(System.Globalization.CultureInfo.InvariantCulture);
             try
             {
                 string revitFolder = InstalledParameters.RevitFolder;

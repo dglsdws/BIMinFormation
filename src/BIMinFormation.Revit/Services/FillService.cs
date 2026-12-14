@@ -5,6 +5,7 @@ using System.Linq;
 using Autodesk.Revit.DB;
 using BIMinFormation.Core.Classification;
 using BIMinFormation.Core.Fill;
+using BIMinFormation.Core.Prevalidation;
 using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Adapter;
@@ -316,47 +317,13 @@ namespace BIMinFormation.Revit.Services
             }
         }
 
-        public string TypeText
-        {
-            get
-            {
-                string? dataType = DataType;
-                switch (IfcDataTypes.Classify(dataType))
-                {
-                    case IfcValueKind.Boolean: return Tr.T("Booleano");
-                    case IfcValueKind.Integer: return Tr.T("Inteiro");
-                    case IfcValueKind.String: return Tr.T("Texto");
-                }
-
-                switch (dataType)
-                {
-                    case "IFCLENGTHMEASURE":
-                    case "IFCPOSITIVELENGTHMEASURE":
-                    case "IFCNONNEGATIVELENGTHMEASURE":
-                        return Tr.T("Comprimento (m)");
-                    case "IFCAREAMEASURE": return Tr.T("Área (m²)");
-                    case "IFCVOLUMEMEASURE": return Tr.T("Volume (m³)");
-                    case "IFCMASSMEASURE": return Tr.T("Massa (kg)");
-                    case "IFCPOWERMEASURE": return Tr.T("Potência (W)");
-                    case "IFCELECTRICVOLTAGEMEASURE": return Tr.T("Tensão (V)");
-                    case "IFCELECTRICCURRENTMEASURE": return Tr.T("Corrente (A)");
-                    case "IFCVOLUMETRICFLOWRATEMEASURE": return Tr.T("Vazão (m³/s)");
-                    case "IFCPLANEANGLEMEASURE":
-                    case "IFCPOSITIVEPLANEANGLEMEASURE":
-                        return Tr.T("Ângulo (rad)");
-                    case null: return Tr.T("Texto");
-                    default: return Tr.T("Número (") + dataType.Replace("IFC", "").Replace("MEASURE", "").ToLowerInvariant() + ")";
-                }
-            }
-        }
-
         /// <summary>Typed value, or the model value; a cell linked to Revit always shows the linked value.</summary>
         public string ValueText => (Linked ? null : Typed) ?? (ModelValue == null || ModelValue.IsEmpty ? ExporterValue ?? ExporterWrites ?? "" : ModelValue.ToString());
 
         public bool ToWrite()
         {
             // a linked cell is not cleared here: the link decides the value (the window locks the line; this is the defence)
-            if (ClearRequested) return IsWritable && !Linked && CopyFrom == null;
+            if (ClearRequested) return IsWritable && !Linked && !Derived && CopyFrom == null;
             if (!IsWritable || Typed == null || Typed.Length == 0) return false;
             var status = Evaluate().Status;
             return status == CellStatus.Changed;
@@ -537,6 +504,49 @@ namespace BIMinFormation.Revit.Services
         }
 
         /// <summary>
+        /// The row of the IFC type object of a Revit type (<c>IfcDoorType</c>…, plan I.17 lot T): the specifications that apply to
+        /// the type entity and their requirements, written on the type itself, which the exporter reads for the type object.
+        /// <c>null</c> when the type has no type object in this model (no exported occurrence, or an entity without type).
+        /// </summary>
+        public static FillElementRow? BuildTypeRow(Document document, PluginContext context, ElementType type)
+        {
+            var model = ModelCache.Read(document, context);
+            var state = model.Find(type.Id.IdValue() + ModelReader.TypeSuffix);
+            if (state == null) return null;
+            return TypeRow(model, new FillSnapshot(model, context.Library.Specifications), type, state, context);
+        }
+
+        /// <summary>The rows of every type object of the model, in one pass (the situation of the type nodes of the Elements).</summary>
+        public static List<FillElementRow> BuildTypeRows(Document document, PluginContext context)
+        {
+            var model = ModelCache.Read(document, context);
+            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var rows = new List<FillElementRow>();
+            foreach (var state in model.Elements.Where(e => ModelReader.IsTypeState(e.Id)))
+            {
+                if (document.GetElement(ModelReader.ElementIdOf(state.Id)) is ElementType type) rows.Add(TypeRow(model, snapshot, type, state, context));
+            }
+
+            return rows;
+        }
+
+        private static FillElementRow TypeRow(ModelState model, FillSnapshot snapshot, ElementType type, ElementState state, PluginContext context)
+        {
+            var recognition = snapshot.Recognizer.Recognize(state, model);
+            var row = new FillElementRow
+            {
+                Id = type.Id,
+                Name = type.Name,
+                Category = type.Category?.Name ?? "",
+                Specifications = recognition.Specifications.ToList(),
+                Snapshot = snapshot,
+                State = state,
+            };
+            if (recognition.Specifications.Count > 0) row.Cells = Cells(type, state, recognition.Specifications, context, row.Notes);
+            return row;
+        }
+
+        /// <summary>
         /// Project, building and site: written to the Project Information parameters, which the exporter reads for them.
         /// <paramref name="only"/> keeps one of them (its state id suffix); <paramref name="keepEmpty"/> keeps a row without
         /// specifications.
@@ -681,7 +691,7 @@ namespace BIMinFormation.Revit.Services
                 int index = properties.FindIndex(p => p.Name == name);
                 var old = index >= 0 ? properties[index] : null;
                 string? dataType = old?.DataType ?? givenType;
-                var values = text.Length == 0 ? new List<StateValue>() : new List<StateValue> { TypedValue(text, dataType) };
+                var values = text.Length == 0 ? new List<StateValue>() : new List<StateValue> { Rules.TypedValue.FromText(text, dataType) };
                 var property = new PropertyState(name, old?.Kind ?? PropertyKind.Single, dataType, values, old?.Source ?? PropertySource.Occurrence);
                 if (index >= 0) properties[index] = property;
                 else properties.Add(property);
@@ -693,31 +703,24 @@ namespace BIMinFormation.Revit.Services
                 order.Select(n => new PropertySetState(n, sets[n])).ToList(), state.Classifications, state.Material, state.Relations);
         }
 
-        private static StateValue TypedValue(string text, string? dataType)
+        /// <summary>
+        /// What a requirement the window does not write depends on, as a sentence for the header (plan, I.25 A2 item 3: it
+        /// was "não gravável: PartOf").
+        /// </summary>
+        private static string UnplannedNote(FacetKind kind) => kind switch
         {
-            switch (IfcDataTypes.Classify(dataType))
-            {
-                case IfcValueKind.Boolean:
-                    if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)) return StateValue.Of(true);
-                    if (string.Equals(text, "false", StringComparison.OrdinalIgnoreCase)) return StateValue.Of(false);
-                    break;
-                case IfcValueKind.Integer:
-                    if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long integer)) return StateValue.Of(integer);
-                    break;
-                case IfcValueKind.Real:
-                    if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) return StateValue.Of(number);
-                    break;
-            }
-
-            return StateValue.Of(text);
-        }
+            FacetKind.PartOf => Tr.T("A relação com o pavimento é definida na modelagem."),
+            FacetKind.Material => Tr.T("O material é definido na modelagem (material do Revit)."),
+            FacetKind.Entity => Tr.T("A entidade é definida na classificação."),
+            _ => Tr.T("não gravável: ") + kind,
+        };
 
         internal static List<FillCellModel> Cells(Element element, ElementState state, IReadOnlyList<Specification> specs,
             PluginContext context, List<string> notes)
         {
             var plan = RequirementPlanner.Plan(state, specs);
             var conflicts = plan.Conflicts.GroupBy(c => c.Requirement.Key).ToDictionary(g => g.Key, g => string.Join("; ", g.Select(c => c.Detail)));
-            notes.AddRange(plan.Unplanned.Select(f => Tr.T("não gravável: ") + f.Kind));
+            notes.AddRange(plan.Unplanned.Select(f => UnplannedNote(f.Kind)));
             var cells = new List<FillCellModel>();
             foreach (var requirement in plan.Requirements)
             {
@@ -739,7 +742,8 @@ namespace BIMinFormation.Revit.Services
                 {
                     cell.ModelValue = state.PropertySets.FirstOrDefault(p => p.Name == requirement.PropertySet)
                         ?.Properties.FirstOrDefault(p => p.Name == requirement.Name)?.Values.FirstOrDefault(v => !v.IsEmpty);
-                    cell.OnType = context.Profile.IsTypeProperty(requirement.PropertySet!, requirement.Name!);
+                    // the type object of a Revit type (plan, I.17 lot T): its parameters are type parameters, written on the type itself
+                    cell.OnType = element is ElementType || context.Profile.IsTypeProperty(requirement.PropertySet!, requirement.Name!);
                     cell.Positive = IfcDataTypes.IsPositiveMeasure(requirement.DataType)
                                     || IfcDataTypes.IsPositiveMeasure(context.SchemaCatalog.PropertySet(requirement.PropertySet!)?.Property(requirement.Name!)?.DataType);
                     if (origin.Origin == ValueOrigin.CustomParameter && origin.DataType?.PropertyType != null)
@@ -817,7 +821,7 @@ namespace BIMinFormation.Revit.Services
                     cell.ClassificationSystem = requirement.Name;
                     // project, building, site, storeys and spaces have no classification box of their own (only the Elements
                     // window has): the code is a line of the fields (report of 10/12/2026: no window could fill it on storeys and spaces)
-                    cell.CodeInFill = element is ProjectInfo || element is Level || element is SpatialElement;
+                    cell.CodeInFill = element is ProjectInfo || element is Level || element is SpatialElement || element is ElementType;
                     var current = state.Classifications.FirstOrDefault(c => requirement.Name == null
                                                                             || string.Equals(c.System, requirement.Name, StringComparison.OrdinalIgnoreCase));
                     string? code = current?.Values.FirstOrDefault();
@@ -841,6 +845,14 @@ namespace BIMinFormation.Revit.Services
                              { Kind: AttributePathKind.Override, Spec: null or "length", Detail: { } overrideName } overridePath)
                 {
                     cell.LengthOverride = overridePath.Spec == "length";
+                    // read by the exporter on the Revit type (WINDOW_PARTITIONING_TYPE, plan I.16 V2): written there, for the whole type
+                    cell.OnType = overridePath.OnType || element is ElementType; // on a type object the parameter is the type's own
+                    if (overridePath.OnType && !(element is ElementType) && element.Document.GetElement(element.GetTypeId()) == null)
+                    {
+                        // the exporter reads it only on the Revit type and the element has none (plan, I.17 R4-06)
+                        cell.NotWritten = Tr.T("O exportador lê ") + overrideName + Tr.T(" só no tipo da família, e este elemento não tem tipo no Revit.");
+                    }
+
                     state.Attributes.TryGetValue(requirement.Name, out var attribute);
                     // the value the exporter writes by itself is not a value of the parameter (also the fallback of the path: the
                     // storey and room names, the site "Default", the building LongName)
@@ -857,6 +869,34 @@ namespace BIMinFormation.Revit.Services
                     cell.Parameter = overrideName;
                     // the parameter of this entity (SiteName on the site, IfcName on a storey): the facet alone only knows the generic one
                     cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("parâmetro ") + string.Join(Tr.T(" ou "), overridePath.Parameters));
+                }
+                else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
+                         && requirement.Cardinality == FacetCardinality.Required
+                         && AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year) is
+                             { Kind: AttributePathKind.None } nonePath
+                         && !(Prevalidator.FixedValue(nonePath) is { } written
+                              && requirement.Values.All(v => ValueMatcher.Matches(v, written))))
+                {
+                    // measured: this Revit does not write the attribute (IfcWindowType.PartitioningType in 2027): the IFC fails
+                    // whatever the model holds, so the cell is "not exportable", counted as pending (I.18 follow-up)
+                    state.Attributes.TryGetValue(requirement.Name, out var attribute);
+                    cell.ModelValue = attribute;
+                    cell.NotWritten = Prevalidator.NotWrittenText(context.SchemaCatalog.Entity(state.Entity)?.Name ?? state.Entity,
+                        requirement.Name, nonePath, context.Exporter.Year);
+                }
+                else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
+                         && requirement.Cardinality == FacetCardinality.Required
+                         && context.SchemaCatalog.Entity(state.Entity) is { } entityInfo
+                         && context.SchemaCatalog.Attribute(state.Entity, requirement.Name) != null
+                         && AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year) == null
+                         && ExporterMap.For(context.Exporter.Year) is { } map
+                         && !map.Writes(context.SchemaCatalog, state.Entity, requirement.Name))
+                {
+                    // no line, and no function of the exporter's code writes it for the entity (inventory, plan I.19 Z3): the IFC
+                    // fails whatever the model holds, as with a measured "none"
+                    state.Attributes.TryGetValue(requirement.Name, out var attribute);
+                    cell.ModelValue = attribute;
+                    cell.NotWritten = Prevalidator.NotInCodeText(entityInfo.Name, requirement.Name, map);
                 }
 
                 // the group lock first: the proposals below are only for writable cells (a value proposed in a locked cell was
@@ -1091,10 +1131,12 @@ namespace BIMinFormation.Revit.Services
             }
 
             // 2. values, in Revit internal units
+            var types = new HashSet<(long Type, string Name)>();
             foreach (var cell in cells)
             {
                 var element = document.GetElement(cell.ElementId);
-                Element target = cell.OnType ? document.GetElement(element.GetTypeId()) ?? element : element;
+                Element target = cell.OnType ? TypeOwner(document, element) : element;
+                if (target is FamilySymbol && cell.BuiltIn == null && cell.Parameter != null) types.Add((target.Id.IdValue(), cell.Parameter));
                 try
                 {
                     if (cell.ClearRequested)
@@ -1121,8 +1163,23 @@ namespace BIMinFormation.Revit.Services
                 }
             }
 
+            // the same values on the hidden symbols the exporter reads in 2027 (OriginalSymbols, plan I.18.2), also when the
+            // visible type already had them (a value written before this fix)
+            int mirrored = 0;
+            foreach (var (type, name) in types)
+            {
+                try
+                {
+                    mirrored += OriginalSymbols.Mirror(document.GetElement(type.ToElementId()), name);
+                }
+                catch (Exception ex)
+                {
+                    summary.Failures.Add(name + ": " + ex.Message);
+                }
+            }
+
             // 3. commit if anything changed
-            if (summary.Written + summary.Cleared > 0)
+            if (summary.Written + summary.Cleared + mirrored > 0)
             {
                 string? undone = TransactionResult.Commit(transaction, watch);
                 if (undone != null)
@@ -1139,6 +1196,14 @@ namespace BIMinFormation.Revit.Services
 
             return summary;
         }
+
+        /// <summary>
+        /// Where a type parameter is written: the Revit type of the element, or the element itself when it is a type. An element without
+        /// type fails (it used to write on the instance, which the exporter never reads; plan, I.17 R4-06).
+        /// </summary>
+        internal static Element TypeOwner(Document document, Element element) =>
+            element is ElementType ? element
+            : document.GetElement(element.GetTypeId()) ?? throw new InvalidOperationException(Tr.T("o exportador lê este parâmetro só no tipo da família, e o elemento não tem tipo no Revit"));
 
         /// <summary>Writes a text field of Revit (Project Information); 1 when it changed.</summary>
         private static int SetField(Element element, BuiltInParameter field, string value)
@@ -1165,10 +1230,13 @@ namespace BIMinFormation.Revit.Services
                         name: cell.Parameter);
                 case ValueOrigin.StandardParameter:
                 case ValueOrigin.ExporterQuantity:
-                    return PluginContext.Installed.Request(cell.Parameter!)
+                    // installed by Revit, or the name the exporter's own definition reads (plan I.19 Z4)
+                    return Overrides.StandardRequest(cell.Parameter!, cell.Origin.Parameter, context.Exporter)
                            ?? throw new InvalidOperationException(Tr.T("parâmetro padrão não instalado: ") + cell.Parameter);
                 case ValueOrigin.AttributeOverride:
-                    return cell.LengthOverride ? Overrides.LengthRequest(cell.Parameter!) : Overrides.Request(cell.Parameter!);
+                    return cell.LengthOverride ? Overrides.LengthRequest(cell.Parameter!)
+                        : cell.OnType ? Overrides.TypeRequest(cell.Parameter!)
+                        : Overrides.Request(cell.Parameter!);
                 case ValueOrigin.ClassificationCode:
                     return Overrides.Request(cell.Parameter!);
                 default:
@@ -1191,7 +1259,7 @@ namespace BIMinFormation.Revit.Services
                 case IfcValueKind.Real:
                     return text.Replace(',', '.');
                 case IfcValueKind.Boolean:
-                    return text.ToLowerInvariant() is "sim" or "yes" ? "true" : text.ToLowerInvariant() is "não" or "no" ? "false" : text;
+                    return LogicalText.Written(text);
                 default:
                     return text;
             }

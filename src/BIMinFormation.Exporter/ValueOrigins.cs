@@ -272,8 +272,12 @@ namespace BIMinFormation.Exporter
                             + Tr.T(" (padrão), mas o IDS pede ") + facet.DataType);
                 }
 
-                var parameter = exporter.FindStandardParameter(pset.Text, property.Text, ParameterScope.Instance)
-                                ?? exporter.FindStandardParameter(pset.Text, property.Text, ParameterScope.Type);
+                // a Pset_ property Revit does not install, but that the exporter's own definition reads by name: the plugin
+                // creates that parameter (inventory of the code, plan I.19 Z4)
+                var parameter = isQto
+                    ? exporter.FindStandardParameter(pset.Text, property.Text, ParameterScope.Instance)
+                      ?? exporter.FindStandardParameter(pset.Text, property.Text, ParameterScope.Type)
+                    : ExporterMap.FindStandardParameter(schema, exporter, pset.Text, property.Text);
                 if (isQto)
                 {
                     bool weight = IsWeight(propertyTemplate.DataType ?? facet.DataType);
@@ -295,6 +299,16 @@ namespace BIMinFormation.Exporter
                 {
                     return Custom(facet, exporter, Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" não gera ") + pset.Text + "."
                                                    + property.Text + "; " + sameName, propertyTemplate.DataType);
+                }
+
+                if (isPset && !exporter.WritesInExportView(schema.Version, pset.Text))
+                {
+                    // outside the certified list of the view: the exporter leaves the standard set out, and the user set with
+                    // the same name reads the same parameter (ExportMapping does not rename it, see clashes)
+                    return Custom(facet, exporter, Tr.T("o exportador do Revit não grava ") + pset.Text + Tr.T(" na vista ")
+                                                   + ExporterCatalog.ExportVersion(schema.Version) + Tr.T(" (fora da lista certificada); ")
+                                                   + sameName + Tr.T(", lido do parâmetro ") + parameter.ParameterName,
+                        propertyTemplate.DataType);
                 }
 
                 return new OriginResult(ValueOrigin.StandardParameter, Tr.T("parâmetro ") + parameter.ParameterName, parameter);

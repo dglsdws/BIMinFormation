@@ -35,7 +35,7 @@ namespace BIMinFormation.Revit.Services
     /// </summary>
     internal static class ProjectInformationService
     {
-        private static int Year => 2000 + typeof(Document).Assembly.GetName().Version!.Major;
+        private static int Year => ModelReader.RevitYear;
 
         private static IEnumerable<(BuiltInParameter Parameter, string Group, string InIfc, bool Multiline)> Fields(IfcSchemaVersion schema)
         {
@@ -91,8 +91,7 @@ namespace BIMinFormation.Revit.Services
         {
             var info = document.ProjectInformation;
             if (info == null) return (0, null);
-            static string Lines(string? text) => (text ?? "").Replace("\r\n", "\n");
-            var changed = fields.Where(f => !f.ReadOnly && Lines(info.get_Parameter(f.Parameter)?.AsString()) != Lines(f.Value)).ToList();
+            var changed = fields.Where(f => !f.ReadOnly && FieldService.Lines(info.get_Parameter(f.Parameter)?.AsString()) != FieldService.Lines(f.Value)).ToList();
             if (changed.Count == 0) return (0, null);
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: Informações do projeto"));
             transaction.Start();

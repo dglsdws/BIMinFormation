@@ -87,7 +87,7 @@ namespace BIMinFormation.Revit.UI
 
             var label = new Label { Text = intro, Dock = DockStyle.Top, AutoSize = false, Padding = UiKit.Px(12, 8, 12, 8) };
             label.Height = TextRenderer.MeasureText(intro, UiKit.Font, new Size(UiKit.Px(860), 0), TextFormatFlags.WordBreak).Height + UiKit.Px(20);
-            var ok = UiKit.Button(accept, (s, e) =>
+            var ok = UiKit.PrimaryButton(accept, (s, e) =>
             {
                 _grid.EndEdit();
                 Chosen.Clear();
@@ -104,7 +104,7 @@ namespace BIMinFormation.Revit.UI
             ok.Enabled = rows.Any(r => r.Checkable);
             Controls.Add(_grid);
             Controls.Add(label);
-            Controls.Add(UiKit.Footer(new Label(), ok, cancel));
+            Controls.Add(UiKit.Footer(new Label(), cancel, ok)); // the main action at the right end (plan, I.25)
         }
     }
 }

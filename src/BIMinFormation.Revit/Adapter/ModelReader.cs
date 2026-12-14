@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
 using BIMinFormation.Core.Mapping;
+using BIMinFormation.Core.Prevalidation;
 using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Rules;
@@ -118,8 +119,11 @@ namespace BIMinFormation.Revit.Adapter
                     {
                         if (line.StartsWith("#", StringComparison.Ordinal)) continue;
                         var fields = line.Split('\t');
-                        // category, subcategory, class, type, ..., id: only whole categories with a class
-                        if (fields.Length < 3 || fields[1].Length > 0 || fields[2].Trim().Length == 0) continue;
+                        // category, subcategory, class, type, ..., id: only lines with a class. A subcategory line is taken by
+                        // its id alone ("Calhas" under Telhados, -2001391: the exporter writes the gutter IfcPipeSegment GUTTER,
+                        // report R6-02); not its openings, which are not elements of the plugin
+                        if (fields.Length < 3 || fields[2].Trim().Length == 0) continue;
+                        bool subcategory = fields[1].Length > 0;
                         string? id = long.TryParse(fields[fields.Length - 1].Trim(), out long number) ? "#" + number : null;
                         string entity = fields[2].Trim();
                         if (entity.StartsWith("IFC", StringComparison.Ordinal) && entity.Length > 3 && char.IsUpper(entity[3]))
@@ -129,8 +133,10 @@ namespace BIMinFormation.Revit.Adapter
 
                         if (entity.EndsWith("Type", StringComparison.OrdinalIgnoreCase)) entity = entity.Substring(0, entity.Length - 4);
                         string? predefined = fields.Length > 3 && fields[3].Trim().Length > 0 ? fields[3].Trim() : null;
+                        if (subcategory
+                            && (id == null || !entity.StartsWith("Ifc", StringComparison.Ordinal) || entity == "IfcOpeningElement")) continue;
                         if (id != null) map[id] = (entity, predefined);
-                        map[fields[0].Trim()] = (entity, predefined);
+                        if (!subcategory) map[fields[0].Trim()] = (entity, predefined);
                     }
                 }
             }
@@ -142,8 +148,13 @@ namespace BIMinFormation.Revit.Adapter
             return _exporterCategories = map;
         }
 
-        /// <summary>Predefined type the exporter gives without IfcExportAs: stair parts, run style, or the category mapping.</summary>
-        private static string? DefaultPredefined(Element element)
+        /// <summary>
+        /// Predefined type the exporter gives without IfcExportAs: stair parts and run style, the stair by its shape, else
+        /// the category mapping file; a floor the file says nothing about is FLOOR, or BASESLAB under a foundation slab. For a category of
+        /// <see cref="CategoryEntities"/> the file counts only when it names the same entity as the element has (the
+        /// toposolid TERRAIN); its other lines say another class than the exporter writes (foundations IfcSlab).
+        /// </summary>
+        private static string? DefaultPredefined(Element element, string? entity)
         {
             if (element is Autodesk.Revit.DB.Architecture.StairsRun run)
             {
@@ -158,8 +169,110 @@ namespace BIMinFormation.Revit.Adapter
 
             long category = element.Category?.Id.IdValue() ?? 0;
             if (CategoryPredefined.TryGetValue(category, out string? predefined)) return predefined;
-            return CategoryEntities.ContainsKey((BuiltInCategory)category) ? null
-                : FromExporterFile(element, out var mapped) ? mapped.Predefined : null;
+            if (!CategoryEntities.TryGetValue((BuiltInCategory)category, out string? usual))
+            {
+                return FromExporterFile(element, out var mapped) ? mapped.Predefined : null;
+            }
+
+            if (!Is(entity, usual)) return null;
+            if (element is Autodesk.Revit.DB.Architecture.Stairs stairs) return StairPredefined(stairs);
+            string? fromMapping = FromExporterFile(element, out var fromFile) && Is(entity, fromFile.Entity) ? fromFile.Predefined : null;
+            // the file comes first in the exporter (PredefinedType ??=): with "Pisos IfcSlab FLOOR" a slab on grade goes out
+            // FLOOR too (measured in Revit 2027); BASESLAB only where the file gives the floors no predefined type
+            return element is Floor floor && usual == "IfcSlab" ? fromMapping ?? (IsBaseSlab(floor) ? "BASESLAB" : "FLOOR") : fromMapping;
+        }
+
+        /// <summary>
+        /// A floor whose analytical element is analyzed as slab on grade or mat goes out BASESLAB, when the mapping file
+        /// gives no predefined type (revit-ifc
+        /// Release_27.x.x, FloorExporter.cs, lines 511-530).
+        /// </summary>
+        private static bool IsBaseSlab(Floor floor)
+        {
+            var manager = Autodesk.Revit.DB.Structure.AnalyticalToPhysicalAssociationManager
+                .GetAnalyticalToPhysicalAssociationManager(floor.Document);
+            var id = manager?.GetAssociatedElementId(floor.Id);
+            return id != null && id != ElementId.InvalidElementId
+                   && floor.Document.GetElement(id) is Autodesk.Revit.DB.Structure.AnalyticalElement analytical
+                   && (analytical.AnalyzeAs == Autodesk.Revit.DB.Structure.AnalyzeAs.SlabOnGrade
+                       || analytical.AnalyzeAs == Autodesk.Revit.DB.Structure.AnalyzeAs.Mat);
+        }
+
+        /// <summary>
+        /// The IfcStairTypeEnum the exporter reads in the shape of a stair: the same counting of runs, landings and winders
+        /// and the same angles between straight runs as revit-ifc Release_27.x.x, StairsExporter.GetValidatedStairType
+        /// (lines 224-391). NOTDEFINED where that rule decides nothing.
+        /// </summary>
+        private static string StairPredefined(Autodesk.Revit.DB.Architecture.Stairs stairs)
+        {
+            const string undefined = "NOTDEFINED";
+            var runs = stairs.GetStairsRuns();
+            if (runs.Count == 0) return undefined;
+            int landings = stairs.GetStairsLandings().Count;
+            int straight = 0, curved = 0, winders = 0;
+            var lines = new List<Line>();
+            foreach (var id in runs)
+            {
+                if (!(stairs.Document.GetElement(id) is Autodesk.Revit.DB.Architecture.StairsRun run)) continue;
+                switch (run.StairsRunStyle)
+                {
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Winder:
+                        winders++;
+                        break;
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Straight:
+                        var path = run.GetStairsPath().ToList();
+                        var segments = path.TakeWhile(c => c is Line).Cast<Line>().ToList();
+                        if (segments.Count > 1) break;
+                        straight++;
+                        lines.AddRange(segments);
+                        break;
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Sketched:
+                        var sketched = run.GetStairsPath().ToList();
+                        var sketchedLines = sketched.OfType<Line>().ToList();
+                        int curves = sketched.Count - sketchedLines.Count;
+                        if (sketchedLines.Count == 1 && curves == 0)
+                        {
+                            straight++;
+                            lines.AddRange(sketchedLines);
+                        }
+                        else if (sketchedLines.Count == 0 && curves == 1)
+                        {
+                            curved++;
+                        }
+
+                        break;
+                    case Autodesk.Revit.DB.Architecture.StairsRunStyle.Spiral:
+                        return "SPIRAL_STAIR";
+                }
+            }
+
+            static bool About(double a, double b) => Math.Abs(a - b) < 1e-9; // MathUtil.IsAlmostEqual of the exporter
+            double Dot(int a, int b) => lines[a].Direction.DotProduct(lines[b].Direction);
+            double Start(int i) => lines[i].GetEndPoint(0).Z;
+            int flights = straight + curved;
+            if (flights == 1) return straight == 1 ? "STRAIGHT_RUN_STAIR" : "CURVED_RUN_STAIR";
+            if (flights == 2 && curved == 2 && landings == 1) return "TWO_CURVED_RUN_STAIR";
+            if (flights == 2 && straight == 2 && lines.Count == 2)
+            {
+                if (About(Dot(0, 1), 1) && landings == 1) return "TWO_STRAIGHT_RUN_STAIR";
+                if (About(Dot(0, 1), 0)) return landings == 1 ? "QUARTER_TURN_STAIR" : winders == 1 ? "HALF_WINDING_STAIR" : undefined;
+                if (About(Dot(0, 1), -1)) return winders == 1 ? "HALF_WINDING_STAIR" : landings == 1 ? "HALF_TURN_STAIR" : undefined;
+            }
+            else if (flights == 3 && straight == 3 && lines.Count == 3 && About(Dot(0, 1), 0) && About(Dot(1, 2), 0))
+            {
+                if (winders == 2) return "TWO_QUARTER_WINDING_STAIR";
+                if (landings == 2)
+                {
+                    return About(Start(0), Start(1)) || About(Start(0), Start(2)) || About(Start(1), Start(2))
+                        ? "DOUBLE_RETURN_STAIR" : "TWO_QUARTER_TURN_STAIR";
+                }
+            }
+            else if (flights == 4 && straight == 4 && lines.Count == 4 && About(Dot(0, 1), 0) && About(Dot(1, 2), 0) && About(Dot(2, 3), 0))
+            {
+                return winders == 3 ? "THREE_QUARTER_WINDING_STAIR" : landings == 3 ? "THREE_QUARTER_TURN_STAIR" : undefined;
+            }
+
+            return undefined;
         }
 
         /// <summary>Suffix of the state id of <c>IfcProject</c>, read from Project Information like <c>IfcBuilding</c>.</summary>
@@ -179,6 +292,17 @@ namespace BIMinFormation.Revit.Adapter
         {
             int hash = stateId.IndexOf('#');
             return long.Parse(hash < 0 ? stateId : stateId.Substring(0, hash), System.Globalization.CultureInfo.InvariantCulture).ToElementId();
+        }
+
+        /// <summary>
+        /// What a state id selects in the view: the element, or, for a type object (<see cref="TypeSuffix"/>), the elements of
+        /// the Revit type (a type itself cannot be selected in a view).
+        /// </summary>
+        public static IReadOnlyCollection<ElementId> SelectableIds(Document document, string stateId)
+        {
+            var id = ElementIdOf(stateId);
+            if (!IsTypeState(stateId)) return new[] { id };
+            return ModelElements(document).Where(e => e.GetTypeId() == id).Select(e => e.Id).ToList();
         }
 
         private readonly Func<string, string, string?> _dataTypeOf;
@@ -557,6 +681,96 @@ namespace BIMinFormation.Revit.Adapter
             return states;
         }
 
+        /// <summary>
+        /// Suffix of the state id of the IFC type object of a Revit type (<c>IfcDoorType</c>…): <c>123#IfcType</c> is the type
+        /// <c>123</c> (plan, I.17 lot T). The occurrences keep their own states; the .ids that apply to the type entity apply
+        /// here. Shared with <see cref="TypeStates"/> (plan, I.18 lot X1), which the IFC probe also needs.
+        /// </summary>
+        public const string TypeSuffix = TypeStates.Suffix;
+
+        /// <summary>The state id is the one of a type object (<see cref="TypeSuffix"/>).</summary>
+        public static bool IsTypeState(string stateId) => TypeStates.Is(stateId);
+
+        /// <summary>"Family:Type", the Name the exporter gives the type object without an override (NamingUtil.GetIFCBaseName).</summary>
+        internal static string? TypeObjectName(ElementType type)
+        {
+            string family = type.FamilyName == "???" ? "" : type.FamilyName ?? "";
+            string name = type.Name == "???" ? "" : type.Name ?? "";
+            string full = family.Length > 0 && name.Length > 0 ? family + ":" + name : family.Length > 0 ? family : name;
+            return full.Length == 0 ? null : full;
+        }
+
+        /// <summary>
+        /// One state per Revit type that has an exported occurrence whose entity has a type object in the schema (plan, I.17 lot
+        /// T2): <c>IfcDoorType</c> for the doors of a door family type. The entity is the type entity of the first occurrence
+        /// (Revit gives one entity to a type in practice); the predefined type is the occurrence's. <paramref name="occurrences"/>
+        /// are the states read and the id of the Revit type of each.
+        /// </summary>
+        public List<ElementState> ReadTypes(Document document, IEnumerable<(ElementState State, long TypeId)> occurrences)
+        {
+            var states = new List<ElementState>();
+            if (_schema == null) return states;
+            var session = new Session();
+            foreach (var group in occurrences.Where(o => o.TypeId > 0).GroupBy(o => o.TypeId))
+            {
+                var first = group.First().State;
+                string? typeEntity = _schema.TypeEntityOf(first.Entity);
+                if (typeEntity == null || !(document.GetElement(group.Key.ToElementId()) is ElementType type)) continue;
+                states.Add(ReadType(type, typeEntity, first, session));
+            }
+
+            return states;
+        }
+
+        /// <summary>The state of the type object of one Revit type: its attributes by the paths file and its own parameters.</summary>
+        private ElementState ReadType(ElementType type, string typeEntity, ElementState occurrence, Session session)
+        {
+            var own = new ParameterIndex(type);
+            var attributes = new Dictionary<string, StateValue>(StringComparer.Ordinal);
+            string? guid = null;
+            // a FamilySymbol's IFC GlobalId is calculated only at export time (GUIDUtil.GenerateIFCGuidFrom: depends on
+            // mirroring, level, material and the GUID cache), so it cannot be read here; the IFC probe links it by Tag
+            // instead (plan, I.18 lot X1, R5-01). Other type kinds (wall, floor, roof: HostObjAttributes) measured the same.
+            if (type is not FamilySymbol)
+            {
+                try
+                {
+                    guid = IfcGuid.For(type);
+                }
+                catch (Exception)
+                {
+                    // a type without an export id: the state goes without a GlobalId
+                }
+            }
+
+            if (guid != null) attributes["GlobalId"] = StateValue.Of(guid);
+            foreach (string attribute in AttributePaths.All.Where(p => p.Kind is AttributePathKind.Override or AttributePathKind.BuiltIn)
+                         .Select(p => p.Attribute).Distinct())
+            {
+                var path = AttributePaths.Find(_schema, typeEntity, attribute, RevitYear);
+                if (path == null || path.Kind != AttributePathKind.Override) continue;
+                // the parameter on the type itself, or its "[Type]" variant (the exporter reads both on a type)
+                string? value = path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(own.Get(p + "[Type]"), path))
+                    .FirstOrDefault(v => v != null);
+                if (path.ReadsOriginal) value = FromOriginals(type, path, value);
+                value ??= Fallback(type, path, a => attributes.TryGetValue(a, out var known) && !known.IsEmpty ? known.ToString() : null);
+                if (value != null) attributes[attribute] = StateValue.Of(value);
+            }
+
+            // the exporter fills the PredefinedType of a type object: NOTDEFINED when the occurrence has none (wall and
+            // railing types, report R6-01)
+            string? predefined = occurrence.PredefinedType
+                                 ?? (_schema?.Attribute(typeEntity, "PredefinedType") != null ? "NOTDEFINED" : null);
+            return new ElementState(
+                type.Id.IdValue() + TypeSuffix,
+                typeEntity.ToUpperInvariant(),
+                predefinedType: predefined,
+                isUserDefined: occurrence.IsUserDefined,
+                attributes: attributes,
+                propertySets: PropertySets(type, own, null, null, null, typeEntity, predefined),
+                classifications: Classifications(own, null));
+        }
+
         /// <summary>Element id whose export GUID the exporter gives each project-level entity (measured in the IFC).</summary>
         internal static readonly IReadOnlyDictionary<string, long> ProjectLevelIds = new Dictionary<string, long>
         {
@@ -607,10 +821,20 @@ namespace BIMinFormation.Revit.Adapter
                 swapped = !string.Equals(exported, entity, StringComparison.OrdinalIgnoreCase);
                 entity = exported; // read as the IFC will have it
             }
+#if REVIT2027
+            // a DirectShape of plumbing fixtures (no type) goes out IfcDistributionElement in IFC4 too, while a family keeps
+            // IfcFlowTerminal there (measured in Revit 2027 on 12/12/2026: 24 DirectShapes of the "Prédio de testes")
+            if (entityOverride == null && element is DirectShape && type == null && Is(entity, "IfcFlowTerminal")
+                && _schema?.Version == IfcSchemaVersion.Ifc4 && !HasExportAs(element))
+            {
+                entity = "IfcDistributionElement";
+                swapped = true;
+            }
+#endif
 
             string? predefined = Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
                                  ?? (type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE))
-                                 ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element) : null);
+                                 ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element, entity) : null);
             if (_schema != null && DropsPredefinedType(type, entity, _schema)
                 || swapped && string.Equals(entity, "IfcDistributionElement", StringComparison.OrdinalIgnoreCase))
             {
@@ -618,6 +842,12 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             if (DropsPredefinedValue(entity, predefined, element is FamilyInstance)) predefined = null;
+            // IFC2X3 has ShapeType on the stair and no PredefinedType on the floor: nothing to read there
+            if (predefined != null && entity != null && _schema != null && (element is Autodesk.Revit.DB.Architecture.Stairs || element is Floor)
+                && _schema.Attribute(entity, "PredefinedType") == null)
+            {
+                predefined = null;
+            }
             // a door or window without a predefined type goes out as DOOR / WINDOW on its type (revit-ifc Release_27.x.x,
             // DoorWindowInfo.Initialize: exportType.GetPredefinedTypeOrDefault("DOOR") / ("WINDOW"); exported IFC of 09/12/2026:
             // IFCWINDOWTYPE(...,.WINDOW.,...)), which the IDS reads: "Janela: Propriedades Base" (IFCWINDOW/WINDOW) applied in the
@@ -626,6 +856,12 @@ namespace BIMinFormation.Revit.Adapter
             if (predefined == null || predefined == "NOTDEFINED") predefined = DoorWindowDefault(_schema, entity, element is FamilyInstance) ?? predefined;
 
             predefined = BasicWallPredefined(element, entity, predefined);
+            // a room or area without IfcExportType goes out NOTDEFINED on the IfcSpace itself (revit-ifc Release_27.x.x,
+            // SpatialElementExporter.cs: GetPredefinedTypeOrDefault); IFC2X3 has no PredefinedType there (report R6-01)
+            if (predefined == null && Is(entity, "IfcSpace") && _schema?.Attribute("IfcSpace", "PredefinedType") != null)
+            {
+                predefined = "NOTDEFINED";
+            }
             string? objectType = Text(own, "IfcObjectType") ?? Text(typeIndex, "IfcObjectType[Type]");
             bool userDefined = predefined == "USERDEFINED";
             if (userDefined)
@@ -660,7 +896,11 @@ namespace BIMinFormation.Revit.Adapter
                 if (path == null || path.Kind is not (AttributePathKind.Override or AttributePathKind.BuiltIn)) continue;
                 string? value = path.Kind == AttributePathKind.BuiltIn
                     ? Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null
-                    : path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(typeIndex?.Get(p + "[Type]"), path)).FirstOrDefault(v => v != null);
+                    : path.OnType // read by the exporter on the type, by its own name (WINDOW_PARTITIONING_TYPE, plan I.16 V2)
+                        ? (path.ReadsOriginal && OriginalSymbols.Of(element) is { } original // the hidden copy it reads (I.18.2)
+                            ? path.Parameters.Select(p => PathText(original.LookupParameter(p), path)).FirstOrDefault(v => v != null)
+                            : path.Parameters.Select(p => PathText(typeIndex?.Get(p), path)).FirstOrDefault(v => v != null))
+                        : path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(typeIndex?.Get(p + "[Type]"), path)).FirstOrDefault(v => v != null);
                 value ??= Fallback(element, path, a => attributes.TryGetValue(a, out var known) && !known.IsEmpty ? known.ToString() : null);
                 if (value != null)
                 {
@@ -694,7 +934,7 @@ namespace BIMinFormation.Revit.Adapter
                 propertySets: plainRun ? new List<PropertySetState>()
                     : PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
                 classifications: Classifications(own, typeIndex),
-                relations: entityOverride != null ? null : Relations(element, session));
+                relations: entityOverride != null ? null : Relations(element, session, entity));
         }
 
         /// <summary>
@@ -727,7 +967,7 @@ namespace BIMinFormation.Revit.Adapter
         /// storey; a curtain panel or mullion is aggregated by its curtain wall; a pipe, duct or fitting is assigned to the
         /// IfcDistributionSystem of its Revit system. A storey is aggregated by the building.
         /// </summary>
-        private static ElementRelations? Relations(Element element, Session session)
+        private static ElementRelations? Relations(Element element, Session session, string? entity)
         {
             var document = element.Document;
             if (element is Level)
@@ -746,7 +986,34 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             var groups = Systems(element);
-            return storey == null && groups.Count == 0 ? null : new ElementRelations(container: storey, groups: groups);
+            string? container = RoomContainer(element, entity) ?? storey;
+            return container == null && groups.Count == 0 ? null : new ElementRelations(container: container, groups: groups);
+        }
+
+        /// <summary>
+        /// The room that contains a family instance in the IFC (read in revit-ifc Release_27.x.x, FamilyInstanceExporter: every
+        /// family instance except beam, column, door, window, member, plate and system furniture goes into the IfcSpace of the
+        /// room it is in, through <c>PlacementSetter.UpdateRoomRelativeCoordinates</c>, not into the storey; the IFC check of
+        /// 11/12/2026 showed a toilet and a counter in the IfcSpace). <c>null</c> = not in a placed room.
+        /// </summary>
+        private static string? RoomContainer(Element element, string? entity)
+        {
+            if (!(element is FamilyInstance instance) || entity is "IfcBeam" or "IfcColumn" or "IfcDoor" or "IfcWindow" or "IfcMember"
+                    or "IfcPlate" or "IfcSystemFurnitureElement")
+            {
+                return null;
+            }
+
+            try
+            {
+                Element? room = instance.Room;
+                if (room?.Location == null) room = instance.Space;
+                return room?.Location == null ? null : room.Id.IdValue().ToString();
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return null;
+            }
         }
 
         /// <summary>The systems the element belongs to (not the electrical circuits, not measured), as state ids.</summary>
@@ -873,17 +1140,14 @@ namespace BIMinFormation.Revit.Adapter
                 return (StripPredefined(typeValue), EntityOrigin.Type);
             }
 
-            if (element is DirectShape)
-            {
-                return ("IfcBuildingElementProxy", EntityOrigin.Inferred);
-            }
-
             // a wall of a curtain type goes out as IfcCurtainWall (measured in Revit 2023 to 2027)
             if (element is Autodesk.Revit.DB.Wall { WallType: { Kind: WallKind.Curtain } })
             {
                 return ("IfcCurtainWall", EntityOrigin.Inferred);
             }
 
+            // a DirectShape goes out with the entity of its category, as a family (revit-ifc Release_27.x.x, Exporter.cs
+            // lines 1325-1333; measured: furniture IfcFurniture, plumbing fixtures IfcFlowTerminal, report R6-02)
             // a category without an entity in the table goes out as proxy (exporter default), and so it is read and offered
             // in the Classification (planting, specialty equipment...)
             // then the exporter category mapping file (what the exporter itself uses for these categories)
@@ -893,7 +1157,7 @@ namespace BIMinFormation.Revit.Adapter
                 // a site component (family of the Site category) goes out as IfcGeographicElement, not as the IfcSite of the
                 // mapping file (the site itself is Project Information; measured in Revit 2027 with the Snowdon Towers sample)
                 : FromExporterFile(element, out var fromFile)
-                    ? (element is FamilyInstance && string.Equals(fromFile.Entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
+                    ? ((element is FamilyInstance || element is DirectShape) && string.Equals(fromFile.Entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
                         ? "IfcGeographicElement" : fromFile.Entity, EntityOrigin.Inferred)
                 : ("IfcBuildingElementProxy", EntityOrigin.Inferred);
         }
@@ -1121,6 +1385,22 @@ namespace BIMinFormation.Revit.Adapter
         public static int RevitYear => 2000 + typeof(Document).Assembly.GetName().Version!.Major;
 
         /// <summary>
+        /// The value the exporter writes for a <c>read=original</c> path on a family type: the value of a hidden original symbol
+        /// of its instances when one differs from the visible type (a value written only on the visible type never reaches the
+        /// IFC; plan, I.18.2), else the visible value.
+        /// </summary>
+        private static string? FromOriginals(Element type, AttributePath path, string? visible)
+        {
+            foreach (var hidden in OriginalSymbols.Hidden(type))
+            {
+                string? value = path.Parameters.Select(p => PathText(hidden.LookupParameter(p), path)).FirstOrDefault(v => v != null);
+                if (value != visible) return value;
+            }
+
+            return visible;
+        }
+
+        /// <summary>
         /// Value of a parameter of a path: text as is; a length (<c>spec=length</c>) in metres, as the IFC has it (the
         /// exporter scales it to the IFC unit, metres in the plugin's export).
         /// </summary>
@@ -1145,9 +1425,16 @@ namespace BIMinFormation.Revit.Adapter
             string? value = path.Kind switch
             {
                 AttributePathKind.BuiltIn => Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null,
+                AttributePathKind.Override when path.OnType => path.Parameters
+                    .Select(p => PathText(((path.ReadsOriginal ? OriginalSymbols.Of(element) : null)
+                                           ?? element.Document.GetElement(element.GetTypeId()))?.LookupParameter(p), path))
+                    .FirstOrDefault(v => v != null),
+                AttributePathKind.Override when path.ReadsOriginal && element is FamilySymbol => FromOriginals(element, path,
+                    path.Parameters.Select(p => PathText(element.LookupParameter(p), path) ?? PathText(element.LookupParameter(p + "[Type]"), path))
+                        .FirstOrDefault(v => v != null)),
                 AttributePathKind.Override => path.Parameters
                     .Select(p => PathText(element.LookupParameter(p), path)
-                                 ?? PathText(element.Document.GetElement(element.GetTypeId())?.LookupParameter(p + "[Type]"), path))
+                                 ?? PathText(element is ElementType ? element.LookupParameter(p + "[Type]") : element.Document.GetElement(element.GetTypeId())?.LookupParameter(p + "[Type]"), path))
                     .FirstOrDefault(v => v != null),
                 _ => null,
             };
@@ -1164,6 +1451,9 @@ namespace BIMinFormation.Revit.Adapter
             if (fallback == null) return null;
             if (fallback.StartsWith("=", StringComparison.Ordinal)) return fallback.Substring(1);
             if (fallback == "name") return string.IsNullOrWhiteSpace(element.Name) ? null : element.Name;
+            // the type object (plan I.17 lote T): "Family:Type" is its Name in the IFC (NamingUtil.GetIFCBaseName), the Revit id its Tag
+            if (fallback == "typename") return element is ElementType named ? TypeObjectName(named) : null;
+            if (fallback == "typeid") return element is ElementType ? element.Id.IdValue().ToString() : null;
             if (fallback.StartsWith("attr:", StringComparison.Ordinal))
             {
                 string other = fallback.Substring(5);

@@ -185,14 +185,53 @@ namespace BIMinFormation.Ids
         public bool HasEntity(string name) => _entities.ContainsKey(name);
 
         /// <summary>
+        /// The IFC type object of an occurrence entity in this schema (<c>IfcDoor</c> → <c>IfcDoorType</c>; <c>IfcDoorStyle</c> in
+        /// IFC2X3 for the entities that have a "Style"): <c>null</c> when the entity has none (plan, I.17 lot T, T2). Case does
+        /// not matter; the name returned is the schema's.
+        /// </summary>
+        public string? TypeEntityOf(string entity)
+        {
+            var info = Entity(entity);
+            if (info == null) return null;
+            return (Entity(info.Name + "Type") ?? Entity(info.Name + "Style"))?.Name;
+        }
+
+        /// <summary>
+        /// The occurrence entity of an IFC type entity in this schema (<c>IfcDoorType</c> → <c>IfcDoor</c>; <c>IfcWallStyle</c>
+        /// in IFC2X3 → <c>IfcWall</c>): the inverse of <see cref="TypeEntityOf"/>. <c>null</c> when <paramref name="typeEntity"/>
+        /// is not a type entity, or <see cref="TypeEntityOf"/> of the entity found does not point back to it (plan, I.18 lot
+        /// X2, R5-03).
+        /// </summary>
+        public string? OccurrenceEntityOf(string typeEntity)
+        {
+            var info = Entity(typeEntity);
+            if (info == null) return null;
+            string name = info.Name;
+            string? candidate = name.EndsWith("Type", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4)
+                : name.EndsWith("Style", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 5)
+                : null;
+            var occurrence = candidate != null ? Entity(candidate) : null;
+            return occurrence != null && string.Equals(TypeEntityOf(occurrence.Name), name, StringComparison.OrdinalIgnoreCase)
+                ? occurrence.Name : null;
+        }
+
+        /// <summary>
         /// The set applies to an element of this entity and predefined type, by the applicable entities of its template (e.g.
         /// <c>Pset_SanitaryTerminalTypeSink</c>: <c>IfcSanitaryTerminal/SINK</c>; the type object form counts as the
-        /// occurrence). A set without template entities, or not in the schema, applies.
+        /// occurrence). A set without template entities, or not in the schema, applies. When <paramref name="entity"/> is
+        /// itself an IFC type entity (the type node, plan I.18 R5-03), it is tested by its occurrence entity: a <c>Qto_</c>
+        /// set never applies to a type (quantities are instance-only).
         /// </summary>
         public bool PropertySetApplies(string propertySet, string? entity, string? predefined)
         {
             var template = PropertySet(propertySet);
             if (template == null || template.ApplicableEntities.Count == 0 || entity == null) return true;
+            if (OccurrenceEntityOf(entity) is { } occurrenceEntity)
+            {
+                if (propertySet.StartsWith("Qto_", StringComparison.Ordinal)) return false;
+                entity = occurrenceEntity;
+            }
+
             foreach (string applicable in template.ApplicableEntities)
             {
                 int slash = applicable.IndexOf('/');
@@ -368,7 +407,10 @@ namespace BIMinFormation.Ids
                         derived[f[1]] = new HashSet<string>(f[2].Split(','), StringComparer.Ordinal);
                         break;
                     case "PSET":
-                        psets.Add((f[1], f[2] == "Q", f[3], f[4] == "-" ? new string[0] : f[4].Split(',')));
+                        // the buildingSMART source writes some lists as "IfcDoor, IfcWindow": without the trim the second
+                        // entity never matched (Pset_DoorWindowGlazingType on IfcWindow in IFC4)
+                        psets.Add((f[1], f[2] == "Q", f[3], f[4] == "-" ? new string[0]
+                            : f[4].Split(',').Select(e => e.Trim()).Where(e => e.Length > 0).ToArray()));
                         break;
                     case "PROP":
                         if (!props.TryGetValue(f[1], out var propList))

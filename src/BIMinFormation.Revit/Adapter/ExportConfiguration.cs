@@ -95,6 +95,11 @@ namespace BIMinFormation.Revit.Adapter
             values.Set("ExportBaseQuantities", setup.BaseQuantities);
             values.Set("ExportIFCCommonPropertySets", setup.CommonPropertySets);
             values.Set("ExportInternalRevitPropertySets", setup.InternalRevitPropertySets);
+            // a roof (and a floor) as one entity, not an IfcRoof with one IfcSlab ROOF per slope (revit-ifc Release_27.x.x,
+            // RoofExporter.ExportRoofOrFloorAsContainer: createSubcomponents = !ExportHostAsSingleEntity). The slab parts took the
+            // slab specifications (IFCSLAB ROOF) in a ceramic tile roof (12/12/2026); the roof keeps its sets, quantities and
+            // material (Qto_RoofBaseQuantities is defined for IfcRoof, HostObjectExporter gives the material to the roof)
+            values.Set("ExportHostAsSingleEntity", true);
             values.Set("ExportSchedulesAsPsets", false);
             values.Set("ExportUserDefinedPsets", setup.PropertySetsFile != null);
             values.Set("ExportUserDefinedPsetsFileName", setup.PropertySetsFile ?? "");

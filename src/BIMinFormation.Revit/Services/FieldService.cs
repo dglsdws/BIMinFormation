@@ -5,6 +5,7 @@ using System.Linq;
 using Autodesk.Revit.DB;
 using BIMinFormation.Core.Fields;
 using BIMinFormation.Core.Fill;
+using BIMinFormation.Core.Prevalidation;
 using BIMinFormation.Exporter;
 using BIMinFormation.Ids;
 using BIMinFormation.Revit.Adapter;
@@ -69,6 +70,15 @@ namespace BIMinFormation.Revit.Services
 
         /// <summary>The parameter is a standard one Revit installs (created with the Autodesk GUID), not an override.</summary>
         public bool StandardParameter { get; set; }
+
+        /// <summary>The standard parameter (installed, or from the exporter's definition, plan I.19 Z4); <c>null</c> = none.</summary>
+        public BIMinFormation.Exporter.StandardParameter? Definition { get; set; }
+
+        /// <summary>
+        /// The parameter is read by the exporter on the Revit type of the element (<c>on=type</c> in the paths file, e.g.
+        /// <c>WINDOW_PARTITIONING_TYPE</c>, plan I.16 V2): read and written on the type.
+        /// </summary>
+        public bool OnType { get; set; }
 
         /// <summary>Revit spec of an override parameter that is not text (e.g. <c>length</c>), from the paths file.</summary>
         public string? Spec { get; set; }
@@ -232,11 +242,24 @@ namespace BIMinFormation.Revit.Services
                     case FieldSource.StandardParameter:
                     case FieldSource.ExporterQuantity when field.Parameter != null:
                         string name = field.Parameter!;
-                        var existing = target.LookupParameter(name);
+                        // a parameter the exporter reads on the Revit type (plan, I.16 V2): read and written there
+                        // or the target is the Revit type itself (the IFC type object, plan I.17 lot T): its own parameter
+                        var owner = target is ElementType ? target
+                            : field.Path?.OnType == true ? target.Document.GetElement(target.GetTypeId()) : null;
+                        item.OnType = owner != null;
+                        var existing = (owner ?? target).LookupParameter(name);
+                        if (existing == null && target is ElementType && target.LookupParameter(name + "[Type]") is { } variant)
+                        {
+                            existing = variant; // the exporter reads the "[Type]" variant of an override on a type too
+                            name += "[Type]";
+                        }
+
                         item.ParameterName = name;
                         item.StandardParameter = field.Source != FieldSource.Override;
+                        item.Definition = field.Standard;
                         item.Spec = field.Path?.Spec;
                         item.Source = Tr.T("parâmetro ") + (field.Path != null ? string.Join(Tr.T(" ou "), field.Path.Parameters) : name)
+                                      + (item.OnType ? Tr.T(" no tipo (vale para todos os elementos do tipo)") : "")
                                       + (field.Path?.Fallback != null ? Tr.T(" (vazio: ") + FallbackText(target, field.Path) + ")" : "");
                         // the value the exporter writes: the parameter, or what it writes with the parameter empty
                         item.Value = field.Path != null && field.Source == FieldSource.Override
@@ -247,26 +270,53 @@ namespace BIMinFormation.Revit.Services
                             item.Locked = Tr.T("O exportador calcula esta quantidade a partir da geometria do modelo.") + "\n"
                                           + Tr.T("Um valor informado aqui substitui o que o exportador escreve no IFC.");
                         }
+                        else if (field.ExporterCalculator != null && existing == null && item.Value.Length == 0)
+                        {
+                            // the exporter's definition has a calculator for the empty parameter (plan I.19 Z4)
+                            item.Locked = Tr.T("Lido no código do exportador: com o parâmetro vazio, ele calcula este valor (") + field.ExporterCalculator
+                                          + ").\n" + Tr.T("Um valor informado aqui substitui o que o exportador escreve no IFC.");
+                        }
+
+                        if (field.Standard is { IsInstalled: false })
+                        {
+                            item.Source += Tr.T(" (o Revit não instala; o plugin cria com o nome que o exportador lê)");
+                        }
 
                         // without the parameter, Apply creates it (user feedback of 09/12/2026: Description could not be typed)
                         item.ReadOnly = existing != null && existing.IsReadOnly ? Tr.T("o Revit não deixa alterar este campo")
-                            : existing == null && item.StandardParameter && PluginContext.Installed.Request(name) == null
+                            : existing == null && item.StandardParameter && Overrides.StandardRequest(name, field.Standard, context.Exporter) == null
                                 ? Tr.T("o Revit não instala o parâmetro ") + name
                                 : field.Source == FieldSource.Override && item.Spec == null && existing != null && existing.StorageType != StorageType.String
                                     ? Tr.T("o parâmetro ") + name + Tr.T(" não é de texto")
                                     : null;
+                        // the exporter reads it only on the Revit type and the element has none (a DirectShape, modeled in place):
+                        // nothing to write, and a parameter on the instance would never be read (plan, I.17 R4-06)
+                        if (target is not ElementType && field.Path?.OnType == true && owner == null)
+                        {
+                            item.ReadOnly = Tr.T("O exportador lê ") + name + Tr.T(" só no tipo da família, e este elemento não tem tipo no Revit.");
+                        }
+
                         break;
                     case FieldSource.Exporter:
+                        // a type's own GlobalId (FamilySymbol): the exporter calculates it only while exporting, so this
+                        // Revit cannot show it ahead (plan, I.18 lot X1, R5-01)
+                        bool uncalculatedTypeGuid = field.Name == "GlobalId" && view.GlobalId == null && target is FamilySymbol;
                         item.Source = Tr.T("escrito pelo exportador");
                         item.Value = field.Name == "GlobalId" ? view.GlobalId ?? "" : "";
                         item.Note = Tr.T("escrito pelo exportador");
-                        item.ReadOnly = field.Group == FieldGroup.Structure
-                            ? Tr.T("Estrutura do IFC que o exportador monta (") + field.DataType + Tr.T("): não se edita.")
-                            : Tr.T("O exportador do Revit escreve este valor: não se edita.");
+                        item.ReadOnly = uncalculatedTypeGuid
+                            ? Tr.T("O exportador do Revit calcula o GlobalId do tipo só na exportação: não se edita.")
+                            : field.Path?.From is { } from
+                                // what the exporter writes it from, read in its code (from=, plan I.19 Z2)
+                                ? Tr.T("O exportador do Revit escreve este valor a partir de: ") + from + Tr.T(". Não se edita.")
+                            : field.Group == FieldGroup.Structure
+                                ? Tr.T("Estrutura do IFC que o exportador monta (") + field.DataType + Tr.T("): não se edita.")
+                                : Tr.T("O exportador do Revit escreve este valor: não se edita.");
                         break;
                     case FieldSource.Classification:
                         item.Source = Tr.T("classificação do elemento (IfcExportAs)");
-                        item.Value = row?.State?.PredefinedType ?? predefined ?? "";
+                        // the one given: a replan with another entity passes the one on screen (none = empty), not the model's
+                        item.Value = predefined ?? "";
                         item.Note = Tr.T("pela classificação");
                         item.ReadOnly = Tr.T("A entidade e o tipo predefinido vêm da classificação do elemento (IfcExportAs e tipo predefinido).");
                         break;
@@ -287,21 +337,23 @@ namespace BIMinFormation.Revit.Services
                         item.Source = cell?.Parameter ?? cell?.Origin.Detail ?? "";
                         item.Value = cell?.ModelValue == null || cell.ModelValue.IsEmpty ? "" : cell.ModelValue.ToString();
                         break;
+                    case FieldSource.Unmapped:
+                        // the exporter's code writes it, the plugin does not know from where yet (plan I.19 Z3): not a pending line
+                        item.Source = Tr.T("escrito pelo exportador (a conferir no IFC)");
+                        item.Note = Tr.T("a conferir no IFC");
+                        item.ReadOnly = Tr.T("O exportador do Revit grava este atributo, mas o plugin ainda não mapeou de onde vem o valor: confira no IFC exportado.");
+                        break;
                     default:
                         item.Source = Tr.T("não sai deste Revit");
                         item.NotExported = true;
                         item.Note = Tr.T("não sai deste Revit");
-                        item.ReadOnly = field.Path?.Kind == AttributePathKind.None
-                            ? Tr.T("Medido: o exportador do Revit não escreve este atributo do ") + entity + "."
-                            : field.Group == FieldGroup.Structure
-                                ? Tr.T("Estrutura do IFC (") + field.DataType + Tr.T("): nenhum caminho medido no Revit.")
-                                : Tr.T("Nenhum caminho medido no Revit para este campo: não sai no IFC exportado deste Revit.");
+                        item.ReadOnly = NoneMessage(field, entity, target, context);
                         break;
                 }
 
                 // a field without requirement in an element of a model group: what Revit does not let vary by group instance
                 // is locked here, as the cells are (I.14 R3-05: only the paste refused them, and all of them)
-                if (cell == null && item.ReadOnly == null && (item.Field != null || item.ParameterName != null))
+                if (cell == null && item.ReadOnly == null && !item.OnType && (item.Field != null || item.ParameterName != null))
                 {
                     var parameter = item.Field is { } builtIn ? target.get_Parameter(builtIn) : target.LookupParameter(item.ParameterName!);
                     item.ReadOnly = GroupLock(target, parameter, item.Spec == null && IfcDataTypes.Classify(item.DataType) is IfcValueKind.String or IfcValueKind.Unknown);
@@ -432,9 +484,12 @@ namespace BIMinFormation.Revit.Services
                 // when any of them asks it (report of 10/12/2026: a required line left the "Required" filter)
                 copy.Cell = same.Select(o => o!.Cell).FirstOrDefault(c => c != null);
                 copy.Required = same.Any(o => o!.Required);
-                copy.MixedPending = copy.Mixed && same.Any(o => o!.Cell != null
-                    && Situation(o, o.Initial, o.Cell.Requirement.Key).Status is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited);
+                copy.MixedPending = copy.Mixed && same.Select((o, i) => (Item: o!, views[i].Entity)).Any(m => m.Item.Cell != null
+                    && Situation(m.Item, m.Item.Initial, m.Entity).Status is { } status && Pendencies.IsPending(status));
                 copy.ReadOnly = same.Select(o => o!.ReadOnly).FirstOrDefault(r => r != null);
+                // linked in any of them: read-only above, and the link of that one shown (report of 14/12/2026, EC-04: the
+                // line kept the link of the first element only)
+                copy.LinkedTo = same.Select(o => o!.LinkedTo).FirstOrDefault(l => l != null);
                 copy.Locked = same.All(o => o!.Locked != null) ? item.Locked : null;
                 merged.Items.Add(copy);
             }
@@ -447,8 +502,78 @@ namespace BIMinFormation.Revit.Services
             string fallback = path.Fallback!;
             if (fallback.StartsWith("=", StringComparison.Ordinal)) return "\"" + fallback.Substring(1) + "\"";
             if (fallback == "name") return Tr.T("nome no Revit");
+            if (fallback == "typename") return Tr.T("Família:Tipo");
+            if (fallback == "typeid") return Tr.T("id do tipo no Revit");
             if (fallback.StartsWith("attr:", StringComparison.Ordinal)) return fallback.Substring(5);
             return Enum.TryParse(fallback, out BuiltInParameter id) && target.get_Parameter(id) is { } parameter ? parameter.Definition.Name : fallback;
+        }
+
+        /// <summary>
+        /// Why a field with no measured path (<see cref="AttributePathKind.None"/>) is read only (plan, I.18 lot X3, R5-02
+        /// item 3, R5-05 and R5-08 item 1).
+        /// </summary>
+        private static string NoneMessage(EntityField field, string entity, Element target, PluginContext context)
+        {
+            if (field.Path is { Kind: AttributePathKind.None, TypeObject: { } typeObject })
+            {
+                if (target is not ElementType && target.GetTypeId() == ElementId.InvalidElementId)
+                {
+                    // the element has no Revit type: the typeObject the exporter creates for it is its own (Tag = the
+                    // element id), and never receives this value (measured: a DirectShape as IfcWindow, R5-05)
+                    return Tr.T("Medido: o exportador deste Revit grava este valor só no ") + typeObject
+                           + Tr.T(" (o tipo da família). Este elemento não tem tipo no Revit, e o ") + typeObject
+                           + Tr.T(" que o exportador cria para ele não recebe este valor.");
+                }
+
+                var typePath = AttributePaths.Find(context.SchemaCatalog, typeObject, field.Name, context.Exporter.Year);
+                if (typePath is { Kind: AttributePathKind.None })
+                {
+                    // the type object's own line is also "none" (measured, R5-02: IfcWindowType.PartitioningType in 2027):
+                    // neither the occurrence nor the type gets the value from this Revit
+                    return Tr.T("Medido: o exportador deste Revit não escreve este valor nem no ") + entity
+                           + Tr.T(" nem no ") + typeObject + ".";
+                }
+
+                return Tr.T("Medido: o exportador deste Revit grava este valor só no ") + typeObject
+                       + Tr.T(" (o tipo da família), não no ") + entity
+                       + Tr.T(". A faceta de atributo do .ids confere o ") + entity + Tr.T(", não o tipo.")
+                       + Tr.T(" Preencha no nó do tipo (Família: Tipo), campo ") + field.Name + ".";
+            }
+
+            if (field.Path?.Kind == AttributePathKind.None)
+            {
+                // the cause read in the exporter's code (cause=, plan I.19 Z2)
+                if (Prevalidator.FixedValue(field.Path) is { } written)
+                    return Tr.T("Lido no código do exportador: ele escreve sempre ") + written + Tr.T(" neste atributo do ") + entity + ".";
+                if (field.Path.Cause == "null")
+                    return Tr.T("Lido no código do exportador: ele nunca escreve este atributo do ") + entity + ".";
+                if (field.Path.Cause == "schema")
+                    return Tr.T("Lido no código do exportador: ele não escreve este atributo do ") + entity + Tr.T(" neste esquema do IFC.");
+                return Tr.T("Medido: o exportador do Revit não escreve este atributo do ") + entity + ".";
+            }
+
+            if (field.ProvenNotWritten && field.PropertySet != null && ExporterMap.For(context.Exporter.Year) is { } setMap)
+            {
+                // a standard property the exporter's own Pset definitions do not have (plan I.19 Z4)
+                return Tr.T("Lido no código do exportador: o revit-ifc ") + setMap.Branch + Tr.T(" não define esta propriedade em ")
+                       + field.PropertySet + Tr.T(" neste esquema. Só sai num conjunto do usuário com esse nome, quando um .ids a pede.");
+            }
+
+            if (field.ProvenNotWritten && ExporterMap.For(context.Exporter.Year) is { } map)
+            {
+                // no line, and no function of the exporter's code writes it (inventory, plan I.19 Z3)
+                return Tr.T("Lido no código do exportador: nenhuma função do revit-ifc ") + map.Branch
+                       + Tr.T(" grava este atributo do ") + entity + Tr.T(". Não sai no IFC exportado deste Revit.");
+            }
+
+            if (field.Group == FieldGroup.Structure)
+            {
+                return string.IsNullOrEmpty(field.DataType)
+                    ? Tr.T("Estrutura do IFC: nenhum caminho medido no Revit.")
+                    : Tr.T("Estrutura do IFC (") + field.DataType + Tr.T("): nenhum caminho medido no Revit.");
+            }
+
+            return Tr.T("Nenhum caminho medido no Revit para este campo: não sai no IFC exportado deste Revit.");
         }
 
         private static string GroupText(FieldGroup group, string entity) => group switch
@@ -613,7 +738,8 @@ namespace BIMinFormation.Revit.Services
             return 1;
         }
 
-        private static string Lines(string? text) => (text ?? "").Replace("\r\n", "\n");
+        /// <summary>The text with Windows line breaks as "\n", to compare a typed value with a stored one.</summary>
+        internal static string Lines(string? text) => (text ?? "").Replace("\r\n", "\n");
 
         /// <summary>
         /// Writes the values of several items at once (I.14 P5: a paste in N elements made up to 4 transactions per element,
@@ -699,7 +825,10 @@ namespace BIMinFormation.Revit.Services
                 {
                     string? undone = TransactionResult.Commit(transaction, watch);
                     if (undone != null) failures.Add(undone);
-                    else written += count;
+                    else {
+                        written += count;
+                        emptied += count; // the identity emptied is a clear: the footer says "apagado" (I.17 R4-03)
+                    }
                 }
                 else
                 {
@@ -709,6 +838,9 @@ namespace BIMinFormation.Revit.Services
 
             if (rows.Count > 0)
             {
+                // the cells are those on screen: what Apply puts in them is taken back at the end, so a refused value still
+                // counts as typed and not applied (it was taken as the value of the line: "nothing to write" the next time)
+                var screen = rows.SelectMany(r => r.Row.Cells).Distinct().Select(c => (Cell: c, c.Typed, c.FromIds, c.Unlocked)).ToList();
                 foreach (var (row, _, cells) in rows)
                 {
                     foreach (var cell in row.Cells)
@@ -757,25 +889,32 @@ namespace BIMinFormation.Revit.Services
                     foreach (var (item, _) in cells.Where(p => p.Item.Cell!.ClearRequested && !p.Item.Cell.ToWrite()))
                     {
                         var cell = item.Cell!;
-                        string why = cell.Linked || cell.CopyFrom != null ? Tr.T("vinculado: o valor vem do parâmetro vinculado")
+                        string why = cell.Linked || cell.Derived || cell.CopyFrom != null ? Tr.T("vinculado: o valor vem do parâmetro vinculado")
                             : cell.NotWritten ?? cell.GroupLocked ?? cell.Conflict ?? Tr.T("o Revit não deixa alterar este campo");
                         failures.Add(Prefix(target) + item.Ifc + ": " + Tr.T("não apagado: ") + why);
                     }
 
                     foreach (var (item, _) in cells) item.Cell!.ClearRequested = false;
                 }
+
+                foreach (var (cell, typed, fromIds, unlocked) in screen)
+                {
+                    cell.Typed = typed;
+                    cell.FromIds = fromIds;
+                    cell.Unlocked = unlocked;
+                }
             }
 
             if (plain.Count > 0)
             {
                 var attempt = new List<string>();
-                var (count, undone, plainCleared) = WritePlain(document, plain, parametersFile, attempt, Prefix);
+                var (count, undone, plainCleared) = WritePlain(document, plain, parametersFile, context.Exporter, attempt, Prefix);
                 if (undone != null && plain.Select(p => p.Target.Id).Distinct().Count() > 1)
                 {
                     // one element refused at the end undid the batch: each element alone
                     foreach (var one in plain.GroupBy(p => p.Target.Id.IdValue()))
                     {
-                        var (alone, refused, aloneCleared) = WritePlain(document, one.ToList(), parametersFile, failures, Prefix);
+                        var (alone, refused, aloneCleared) = WritePlain(document, one.ToList(), parametersFile, context.Exporter, failures, Prefix);
                         written += alone;
                         emptied += aloneCleared;
                         if (refused != null) failures.Add(Prefix(one.First().Target) + refused);
@@ -802,7 +941,7 @@ namespace BIMinFormation.Revit.Services
         /// (I.14 R3-05). Returns the values written, or the reason Revit undid the transaction.
         /// </summary>
         private static (int Written, string? Undone, int Cleared) WritePlain(Document document, IReadOnlyList<(Element Target, FieldItem Item, string Value)> plain,
-            string parametersFile, List<string> failures, Func<Element, string> prefix)
+            string parametersFile, ExporterCatalog exporter, List<string> failures, Func<Element, string> prefix)
         {
             int cleared = 0;
             using var transaction = new Transaction(document, Tr.T("BIMinFormation: valores"));
@@ -810,30 +949,47 @@ namespace BIMinFormation.Revit.Services
             var watch = TransactionResult.Watch(transaction);
             var writer = new ParameterWriter(document, parametersFile);
             var problems = new Dictionary<string, string>(StringComparer.Ordinal);
+            // where the parameter is: the element, or its Revit type when the exporter reads it there (plan, I.16 V2)
+            Element Owner(Element target, FieldItem item) => item.OnType ? FillService.TypeOwner(document, target) : target;
             foreach (var missing in plain.Where(p => p.Item.Field == null && p.Item.ParameterName != null && p.Value.Trim().Length > 0
-                                                     && p.Target.LookupParameter(p.Item.ParameterName) == null)
-                         .GroupBy(p => p.Item.ParameterName!))
+                                                     && Owner(p.Target, p.Item).LookupParameter(p.Item.ParameterName) == null)
+                         .GroupBy(p => (Name: p.Item.ParameterName!, p.Item.OnType)))
             {
                 var item = missing.First().Item;
+                string missingName = missing.Key.Name; // one parameter per (name, on the type or not), I.17 R4-06
                 try
                 {
-                    var request = item.StandardParameter ? PluginContext.Installed.Request(missing.Key)
-                        : item.Spec == "length" ? Overrides.LengthRequest(missing.Key)
-                        : Overrides.Request(missing.Key);
-                    if (request == null) throw new InvalidOperationException(Tr.T("o Revit não instala o parâmetro ") + missing.Key);
+                    var request = item.StandardParameter ? Overrides.StandardRequest(missingName, item.Definition, exporter)
+                        : item.Spec == "length" ? Overrides.LengthRequest(missingName)
+                        : item.OnType ? Overrides.TypeRequest(missingName)
+                        : Overrides.Request(missingName);
+                    if (request == null) throw new InvalidOperationException(Tr.T("o Revit não instala o parâmetro ") + missingName);
                     var categories = missing.Select(p => p.Target.Category).Where(c => c != null)
                         .GroupBy(c => c.Id.IdValue()).Select(g => g.First()).ToList();
                     writer.Ensure(request, categories);
                 }
                 catch (Exception ex)
                 {
-                    problems[missing.Key] = ex.Message;
+                    problems[missingName] = ex.Message;
                 }
             }
 
             int written = 0;
+            var types = new HashSet<(long Type, string Name)>();
             foreach (var (target, item, value) in plain)
             {
+                if (item.Field == null && item.ParameterName != null && !problems.ContainsKey(item.ParameterName))
+                {
+                    try
+                    {
+                        if (Owner(target, item) is FamilySymbol symbol) types.Add((symbol.Id.IdValue(), item.ParameterName));
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // no Revit type: the write below reports it
+                    }
+                }
+
                 if (item.Field == null && item.ParameterName != null && problems.TryGetValue(item.ParameterName, out string? problem))
                 {
                     failures.Add(prefix(target) + item.Ifc + ": " + problem);
@@ -841,8 +997,8 @@ namespace BIMinFormation.Revit.Services
                 }
 
                 var parameter = item.Field is { } field ? target.get_Parameter(field)
-                    : item.ParameterName != null ? target.LookupParameter(item.ParameterName) : null;
-                if (parameter != null && parameter.StorageType == StorageType.String && item.Field == null
+                    : item.ParameterName != null ? Owner(target, item).LookupParameter(item.ParameterName) : null;
+                if (parameter != null && parameter.StorageType == StorageType.String && item.Field == null && !item.OnType
                     && target.GroupId != ElementId.InvalidElementId)
                 {
                     // a copy of a model group: the text parameter varies by group instance, or Revit undoes the whole
@@ -886,7 +1042,21 @@ namespace BIMinFormation.Revit.Services
                 written++;
             }
 
-            if (written == 0)
+            // the same values on the hidden symbols the exporter reads in 2027 (OriginalSymbols, plan I.18.2)
+            int mirrored = 0;
+            foreach (var (type, name) in types)
+            {
+                try
+                {
+                    mirrored += OriginalSymbols.Mirror(document.GetElement(type.ToElementId()), name);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add(name + ": " + ex.Message);
+                }
+            }
+
+            if (written + mirrored == 0)
             {
                 transaction.RollBack();
                 return (0, null, 0);

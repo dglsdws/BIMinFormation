@@ -723,6 +723,20 @@ namespace BIMinFormation.Revit.Services
             new ParameterRequest(name, SpecTypeId.Length,
                 Core.Fill.ParameterGuid.Create(Core.Fill.ParameterGuid.Namespace, "override:" + name), false);
 
+        /// <summary>
+        /// A standard Pset parameter: the one Revit installs (Autodesk GUID) or, when Revit does not install it, the one the
+        /// exporter's own definition reads, with the type of its <c>PropertyType</c> (plan I.19 Z4); <c>null</c> = neither.
+        /// </summary>
+        public static ParameterRequest? StandardRequest(string name, StandardParameter? definition, ExporterCatalog exporter)
+        {
+            if (PluginContext.Installed.Request(name) is { } installed) return installed;
+            if (definition?.ExporterPropertyType == null) return null;
+            var type = DataTypeMap.Resolve(definition.ExporterPropertyType, exporter);
+            return type.IsSupported
+                ? ParameterRequest.For(definition.PropertySet, definition.Property, type, name.EndsWith("[Type]", StringComparison.Ordinal), name: name)
+                : null;
+        }
+
         /// <summary>Override parameter of the type (e.g. <c>IfcElementType</c>, the name of the IFC type object).</summary>
         public static ParameterRequest TypeRequest(string name) =>
             new ParameterRequest(name, SpecTypeId.String.Text,

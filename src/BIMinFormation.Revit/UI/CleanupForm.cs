@@ -32,10 +32,10 @@ namespace BIMinFormation.Revit.UI
 
             _grid.ReadOnly = false;
             _grid.SelectionMode = DataGridViewSelectionMode.CellSelect;
-            _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = Tr.T("APAGAR"), AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 10 });
-            _grid.Columns.Add(UiKit.TextColumn(Tr.T("PARÂMETRO"), 46, false));
-            _grid.Columns.Add(UiKit.TextColumn(Tr.T("SITUAÇÃO"), 26, false));
-            _grid.Columns.Add(UiKit.TextColumn(Tr.T("COM VALOR"), 18, false));
+            _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = Tr.T("Apagar"), AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 10 });
+            _grid.Columns.Add(UiKit.TextColumn(Tr.T("Parâmetro"), 46, false));
+            _grid.Columns.Add(UiKit.TextColumn(Tr.T("Situação"), 26, false));
+            _grid.Columns.Add(UiKit.TextColumn(Tr.T("Com valor"), 18, false));
             for (int i = 1; i < _grid.Columns.Count; i++) _grid.Columns[i].ReadOnly = true;
 
             foreach (var candidate in candidates)
@@ -44,6 +44,7 @@ namespace BIMinFormation.Revit.UI
                 // which specification keeps it: deleting an element does not free a parameter another element still uses
                 string mapping = candidate.InMapping
                     ? Tr.T("em uso: ") + string.Join(", ", candidate.UsedBy.Take(2)) + (candidate.UsedBy.Count > 2 ? " +" + (candidate.UsedBy.Count - 2) : "")
+                    : candidate.Exported ? Tr.T("preenchido: sai no IFC")
                     : Tr.T("fora do mapeamento");
                 int index = _grid.Rows.Add(suggested, candidate.Name, mapping,
                     candidate.WithValue == 0 ? Tr.T("nenhum") : candidate.WithValue + Tr.T(" elemento(s)"));
@@ -58,11 +59,12 @@ namespace BIMinFormation.Revit.UI
                 }
                 else if (candidate.WithValue > 0)
                 {
+                    if (candidate.Exported) row.Cells[2].Style.ForeColor = UiKit.Warning;
                     row.Cells[3].Style.ForeColor = UiKit.Warning;
                 }
             }
 
-            _delete = UiKit.Button(Tr.T("Apagar"), (s, e) => Confirm(), 110);
+            _delete = UiKit.PrimaryButton(Tr.T("Apagar"), (s, e) => Confirm(), 110);
             var cancel = UiKit.Button(Tr.T("Cancelar"), (s, e) => Close());
             var note = new Label
             {
@@ -71,7 +73,7 @@ namespace BIMinFormation.Revit.UI
                     : Tr.T("Apagar remove o parâmetro e os valores dele. Os do mapeamento atual não podem ser apagados."),
             };
             Controls.Add(_grid);
-            Controls.Add(UiKit.Footer(note, _delete, cancel));
+            Controls.Add(UiKit.Footer(note, cancel, _delete)); // the main action at the right end (plan, I.25)
             CancelButton = cancel;
 
             _grid.CurrentCellDirtyStateChanged += (s, e) =>

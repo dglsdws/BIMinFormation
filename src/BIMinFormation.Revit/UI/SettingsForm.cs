@@ -87,77 +87,97 @@ namespace BIMinFormation.Revit.UI
 
             _schema.Items.AddRange(new object[] { Tr.T("Automático (dos .ids)"), "IFC2X3", "IFC4", "IFC4X3_ADD2" });
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(UiKit.Px(10)) };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(150)));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(130)));
-
-            void Row(string label, Control control, Control? extra = null, float height = 32)
+            // three tabs (plan, I.25 A4): Projeto, Aparência, Manutenção
+            var tabs = new HiddenTabs { Dock = DockStyle.Fill };
+            TableLayoutPanel Page(string title)
             {
-                layout.RowStyles.Add(height > 0 ? new RowStyle(SizeType.Absolute, UiKit.Px((int)height)) : new RowStyle(SizeType.Percent, 100));
+                var page = new TabPage(title);
+                var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(UiKit.Px(10)), AutoScroll = true };
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(150)));
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(140)));
+                page.Controls.Add(layout);
+                tabs.TabPages.Add(page);
+                return layout;
+            }
+
+            void Row(TableLayoutPanel layout, string label, Control control, Control? extra = null, float height = 32)
+            {
+                layout.RowStyles.Add(height > 0 ? new RowStyle(SizeType.Absolute, UiKit.Px((int)height)) : new RowStyle(SizeType.AutoSize));
                 layout.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
                 layout.Controls.Add(control);
                 layout.Controls.Add(extra ?? new Label());
             }
 
+            void Fill(TableLayoutPanel layout)
+            {
+                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                layout.Controls.Add(new Label());
+            }
+
+            var project = Page(Tr.T("Projeto"));
             // one button: a file or a folder (the folder dialog does not show the files, so the choice comes first)
             var sourceMenu = new ContextMenuStrip();
             sourceMenu.Items.Add(Tr.T("Um arquivo .ids..."), null, (s, e) => PickFile());
             sourceMenu.Items.Add(Tr.T("Uma pasta (com subpastas)..."), null, (s, e) => PickFolder());
             Button? sourceButton = null;
             sourceButton = UiKit.Button(Tr.T("Fonte..."), (s, e) => sourceMenu.Show(sourceButton!, new Point(0, sourceButton!.Height)));
-            Row(Tr.T("Fonte dos .ids:"), _source, sourceButton);
-            Row(Tr.T("Esquema IFC alvo:"), _schema);
-            Row(Tr.T("Parâmetros:"), _parameters, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickParameters()));
-            Row("", _mapAll);
-            Row("", _onlyRequested);
+            Row(project, Tr.T("Fonte dos .ids:"), _source, sourceButton);
+            // the summary and the warnings right under the source they describe (no "Situação:" label)
+            _status.AutoSize = true;
+            _status.Dock = DockStyle.Top;
+            _status.Margin = UiKit.Px(3, 0, 3, 8);
+            Row(project, "", _status, null, 0);
+            // the warnings wrap in the width of the column
+            project.Resize += (s, e) => _status.MaximumSize = new Size(Math.Max(UiKit.Px(200), project.ClientSize.Width - UiKit.Px(320)), 0);
+            Row(project, Tr.T("Esquema IFC alvo:"), _schema);
+            Row(project, Tr.T("Parâmetros:"), _parameters, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickParameters()));
+            Row(project, "", _onlyRequested);
+            Row(project, "", _mapAll);
+            Fill(project);
             new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested,
                 Tr.T("Protocolos costumam pedir que o IFC não leve informação além da exigida. No Revit 2027 saem só os conjuntos e ")
                 + Tr.T("as propriedades padrão pedidos; do 2023 ao 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
-                + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem."));
-            Row(Tr.T("Idioma:"), _language);
-            Row(Tr.T("Tema:"), _theme);
-            Row("", _showNotExported);
+                + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem.")
+                + Tr.T(" O que você preencheu num Pset_ padrão também sai."));
+
+            var look = Page(Tr.T("Aparência"));
+            Row(look, Tr.T("Idioma:"), _language);
+            Row(look, Tr.T("Tema:"), _theme);
+            Row(look, "", _showNotExported);
+            Fill(look);
             new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_showNotExported,
                 Tr.T("Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos do esquema IFC que o exportador ")
                 + Tr.T("desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige."));
-            var propertySets = UiKit.Button(Tr.T("Salvar..."), (s, e) =>
-            {
-                PropertySetsFileRequested = true;
-                DialogResult = DialogResult.Cancel;
-                Close();
-            });
-            new ToolTip().SetToolTip(propertySets, Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação."));
-            Row("PropertySets:", new Label
-            {
-                Text = Tr.T("Arquivo avulso, para exportar sem o botão Exportar IFC."),
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = UiKit.Muted,
-            }, propertySets);
-            Row("", new Label
-            {
-                Text = Tr.T("O .rvt não é salvo: o perfil entra no modelo e você salva quando quiser."),
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = UiKit.Muted,
-            }, null, 26);
-            Row(Tr.T("Situação:"), _status, null, 0);
 
-            var import = UiKit.Button(Tr.T("Importar perfil..."), (s, e) => Import(), 130);
-            var export = UiKit.Button(Tr.T("Exportar perfil..."), (s, e) => Export(), 130);
-            var save = UiKit.Button(Tr.T("Salvar no projeto"), (s, e) => Save(), 140);
+            var care = Page(Tr.T("Manutenção"));
+            Label Note(string text) => new Label { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = UiKit.Muted };
             var cleanup = UiKit.Button(Tr.T("Limpar parâmetros..."), (s, e) =>
             {
                 CleanupRequested = true;
                 DialogResult = DialogResult.Cancel;
                 Close();
-            }, 150);
-            new ToolTip().SetToolTip(cleanup, Tr.T("Apaga do projeto os parâmetros do plugin que o mapeamento atual não usa."));
+            }, 140);
+            Row(care, Tr.T("Parâmetros:"), Note(Tr.T("Apaga do projeto os parâmetros do plugin que o mapeamento atual não usa.")), cleanup);
+            var propertySets = UiKit.Button(Tr.T("Salvar..."), (s, e) =>
+            {
+                PropertySetsFileRequested = true;
+                DialogResult = DialogResult.Cancel;
+                Close();
+            }, 140);
+            new ToolTip().SetToolTip(propertySets, Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação."));
+            Row(care, "PropertySets:", Note(Tr.T("Arquivo avulso, para exportar sem o botão Exportar IFC.")), propertySets);
+            Fill(care);
+
+            var import = UiKit.Button(Tr.T("Importar perfil..."), (s, e) => Import(), 130);
+            var export = UiKit.Button(Tr.T("Exportar perfil..."), (s, e) => Export(), 130);
+            var save = UiKit.PrimaryButton(Tr.T("Salvar no projeto"), (s, e) => Save(), 140);
             var close = UiKit.Button(Tr.T("Fechar"), (s, e) => Close());
-            Controls.Add(layout);
-            Controls.Add(UiKit.Footer(new Label(), cleanup,
-                import, export, save, close));
+            Controls.Add(tabs);
+            Controls.Add(UiKit.TabStrip(tabs));
+            // tabs → content → footer; the main action at the right end (plan, I.25)
+            Controls.Add(UiKit.Footer(new Label { Text = Tr.T("O .rvt não é salvo: o perfil entra no modelo e você salva quando quiser.") },
+                import, export, close, save));
             CancelButton = close;
 
             _source.Leave += (s, e) => Evaluate();

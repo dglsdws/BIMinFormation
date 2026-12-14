@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using BIMinFormation.Ids;
+using BIMinFormation.Rules;
 
 namespace BIMinFormation.Core.Fill
 {
@@ -72,7 +73,13 @@ namespace BIMinFormation.Core.Fill
             ["FORCE"] = new[] { new Unit(1, "N"), new Unit(1e3, "kN") },
             ["ENERGY"] = new[] { new Unit(1, "J"), new Unit(1e3, "kJ"), new Unit(3.6e6, "kWh") },
             ["TIME"] = new[] { new Unit(1, "s"), new Unit(60, "min"), new Unit(3600, "h") },
+            // a ratio takes "%" (50% = 0.5; plan, I.17 R4-05); no factor-1 unit, so the hint shows no SI unit for it
+            ["NORMALISEDRATIO"] = Percent(),
+            ["POSITIVERATIO"] = Percent(),
+            ["RATIO"] = Percent(),
         };
+
+        private static Unit[] Percent() => new[] { new Unit(0.01, "%") };
 
         private static Unit[] Angle() => new[] { new Unit(Math.PI / 180, "°", "º", "deg", "grau", "graus"), new Unit(1, "rad") };
 
@@ -86,6 +93,60 @@ namespace BIMinFormation.Core.Fill
             if (core.StartsWith("IFC", StringComparison.Ordinal)) core = core.Substring(3);
             if (core.EndsWith("MEASURE", StringComparison.Ordinal)) core = core.Substring(0, core.Length - "MEASURE".Length);
             return core;
+        }
+
+        /// <summary>
+        /// SI unit of the measures that take no typed unit here (the IDS still reads them in SI, units.md): shown in the hint
+        /// only (plan, I.16 V3).
+        /// </summary>
+        private static readonly Dictionary<string, string> OtherSi = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["THERMALTRANSMITTANCE"] = "W/(m²·K)",
+            ["THERMALADMITTANCE"] = "W/(m²·K)",
+            ["THERMALRESISTANCE"] = "m²·K/W",
+            ["THERMALCONDUCTIVITY"] = "W/(m·K)",
+            ["SPECIFICHEATCAPACITY"] = "J/(kg·K)",
+            ["HEATFLUXDENSITY"] = "W/m²",
+            ["HEATINGVALUE"] = "J/kg",
+            ["MASSDENSITY"] = "kg/m³",
+            ["AREADENSITY"] = "kg/m²",
+            ["MASSPERLENGTH"] = "kg/m",
+            ["MASSFLOWRATE"] = "kg/s",
+            ["ILLUMINANCE"] = "lx",
+            ["LUMINOUSFLUX"] = "lm",
+            ["LUMINOUSINTENSITY"] = "cd",
+            ["SOUNDPOWERLEVEL"] = "dB",
+            ["SOUNDPRESSURELEVEL"] = "dB",
+            ["SOUNDPOWER"] = "W",
+            ["SOUNDPRESSURE"] = "Pa",
+            ["LINEARFORCE"] = "N/m",
+            ["PLANARFORCE"] = "Pa",
+            ["MODULUSOFELASTICITY"] = "Pa",
+            ["MOMENTOFINERTIA"] = "m⁴",
+            ["DYNAMICVISCOSITY"] = "Pa·s",
+            ["KINEMATICVISCOSITY"] = "m²/s",
+            ["ELECTRICRESISTANCE"] = "Ω",
+            ["ELECTRICCAPACITANCE"] = "F",
+            ["ELECTRICCHARGE"] = "C",
+            ["SOLIDANGLE"] = "sr",
+            ["ROTATIONALFREQUENCY"] = "Hz",
+        };
+
+        /// <summary>
+        /// The SI unit the IDS uses for the measure (<c>IFCLENGTHMEASURE</c> → <c>m</c>, <c>IFCPLANEANGLEMEASURE</c> → <c>rad</c>);
+        /// <c>null</c> for a type without unit (text, count, ratio).
+        /// </summary>
+        public static string? SiUnit(string? dataType)
+        {
+            if (!(Measure(dataType) is { } measure)) return null;
+            if (OtherSi.TryGetValue(measure, out string? other)) return other;
+            if (!ByMeasure.TryGetValue(measure, out var units)) return null;
+            foreach (var unit in units)
+            {
+                if (unit.Factor == 1 && unit.Offset == 0) return unit.Symbols[0];
+            }
+
+            return null;
         }
 
         /// <summary>The units accepted for the measure, for the hint ("mm, cm, m…"); <c>null</c> when it takes none.</summary>
@@ -104,18 +165,35 @@ namespace BIMinFormation.Core.Fill
             var match = Number.Match(text);
             if (!match.Success || !match.Groups[2].Success) return null;
             string symbol = match.Groups[2].Value;
+            // "1.250,5 mm": a thousands separator is read as the decimal one and ",5 mm" as the unit (report of 14/12/2026,
+            // EC-01); one decimal mark only, said plainly
+            if (symbol.Length > 0 && (symbol[0] == ',' || symbol[0] == '.'))
+            {
+                problem = Tr.T("use um só separador decimal, sem separador de milhar (ex.: 1250,5 mm)");
+                return null;
+            }
             if (!(Measure(dataType) is { } measure) || !ByMeasure.TryGetValue(measure, out var units))
             {
                 problem = Tr.T("unidade não reconhecida para este tipo: ") + symbol;
                 return null;
             }
 
-            foreach (var unit in units)
+            // the exact symbol first ("m" and "M"), then without case ("200 MM"; plan, I.17 R4-05), within the units of the measure
+            var found = Array.Find(units, u => Array.IndexOf(u.Symbols, symbol) >= 0)
+                        ?? Array.Find(units, u => Array.Exists(u.Symbols, s => string.Equals(s, symbol, StringComparison.OrdinalIgnoreCase)));
+            foreach (var unit in found == null ? Array.Empty<Unit>() : new[] { found })
             {
-                if (Array.IndexOf(unit.Symbols, symbol) < 0) continue;
-                double value = double.Parse(match.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture);
+                // "1e400 m": an overflow in .NET Framework (Revit 2023), infinity in .NET Core; neither is a value (report of
+                // 14/12/2026, EC-01)
+                if (!double.TryParse(match.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                    || !ValueMatcher.IsFinite(value * unit.Factor + unit.Offset))
+                {
+                    problem = Tr.T("número fora do intervalo");
+                    return null;
+                }
+
                 double si = value * unit.Factor + unit.Offset;
-                return double.Parse(si.ToString("G12", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture);
+                return ValueMatcher.Clean(si).ToString("R", CultureInfo.InvariantCulture);
             }
 
             problem = Tr.T("unidade não reconhecida: ") + symbol + Tr.T(" (aceitas: ") + Accepted(dataType) + ")";

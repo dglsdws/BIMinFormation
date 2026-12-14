@@ -261,8 +261,10 @@ namespace BIMinFormation.Core.Mapping
             // standard Pset property exported in a user set that has a standard Revit parameter with the simple name
             // (e.g. a type different from the standard): the plugin parameter carries the type in the name, or the exporter would find its own
             var clashes = new HashSet<string>(requests
-                .Where(r => exporter.FindStandardParameter(r.Set, r.Name, ParameterScope.Instance) != null
-                            || exporter.FindStandardParameter(r.Set, r.Name, ParameterScope.Type) != null)
+                // a standard set the view leaves out (ExporterCatalog.WritesInExportView) keeps the standard name: the user set
+                // reads the same parameter, and the exporter writes no standard set to find it in
+                .Where(r => ExporterMap.FindStandardParameter(catalog, exporter, r.Set, r.Name) != null
+                            && exporter.WritesInExportView(catalog.Version, r.Set))
                 .Select(r => r.Set + "." + r.Name), StringComparer.Ordinal);
 
             // type with the simple name: the one asked by most specifications (tie: the first)

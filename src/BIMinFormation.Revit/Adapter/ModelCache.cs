@@ -142,9 +142,14 @@ namespace BIMinFormation.Revit.Adapter
                 entry.TypeOf.Remove(gone);
             }
 
-            // project, building and site from Project Information: few, read every time
+            // project, building and site from Project Information: few, read every time; so are the type objects (IfcDoorType…:
+            // one state per Revit type with an exported occurrence, plan I.17 lot T2; a stair run without IfcExportAs has none)
+            var occurrences = elements.Where(e => !ModelReader.IsPlainRun(e))
+                .Select(e => (State: entry.States[e.Id.IdValue()], TypeId: entry.TypeOf.TryGetValue(e.Id.IdValue(), out long typeId) ? typeId : 0L))
+                .ToList();
             entry.Last = new ModelState(context.Schema, elements.Select(e => entry.States[e.Id.IdValue()])
-                .Concat(context.Reader.ReadProjectLevel(document)).ToList(), context.Reader.ReadSystems(document));
+                .Concat(context.Reader.ReadProjectLevel(document)).Concat(context.Reader.ReadTypes(document, occurrences)).ToList(),
+                context.Reader.ReadSystems(document));
             entry.Stale = false;
             return entry.Last;
         }

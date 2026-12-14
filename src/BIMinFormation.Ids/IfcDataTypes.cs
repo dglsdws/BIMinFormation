@@ -20,7 +20,7 @@ namespace BIMinFormation.Ids
     /// </summary>
     public static class IfcDataTypes
     {
-        private static readonly HashSet<string> Strings = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> Strings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IFCLABEL", "IFCTEXT", "IFCIDENTIFIER", "IFCDESCRIPTIVEMEASURE", "IFCURIREFERENCE", "IFCDATE",
             "IFCDATETIME", "IFCTIME", "IFCDURATION", "IFCGLOBALLYUNIQUEID", "IFCPRESENTABLETEXT", "IFCLANGUAGEID",
@@ -28,24 +28,24 @@ namespace BIMinFormation.Ids
             "IFCTEXTDECORATION", "IFCTEXTTRANSFORMATION", "IFCTEXTFONTNAME", "IFCBINARY", "IFCWELLKNOWNTEXTLITERAL",
         };
 
-        private static readonly HashSet<string> Integers = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> Integers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IFCINTEGER", "IFCPOSITIVEINTEGER", "IFCDIMENSIONCOUNT", "IFCTIMESTAMP", "IFCDAYINMONTHNUMBER",
             "IFCDAYINWEEKNUMBER", "IFCMONTHINYEARNUMBER", "IFCYEARNUMBER", "IFCHOURINDAY", "IFCMINUTEINHOUR",
             "IFCCARDINALPOINTREFERENCE", "IFCINTEGERCOUNTRATEMEASURE",
         };
 
-        private static readonly HashSet<string> Booleans = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> Booleans = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IFCBOOLEAN", "IFCLOGICAL",
         };
 
-        private static readonly HashSet<string> NonScalar = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> NonScalar = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IFCCOMPLEXNUMBER", "IFCCOMPOUNDPLANEANGLEMEASURE",
         };
 
-        private static readonly HashSet<string> OtherReals = new HashSet<string>(StringComparer.Ordinal)
+        private static readonly HashSet<string> OtherReals = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "IFCREAL", "IFCPARAMETERVALUE", "IFCSECONDINMINUTE", "IFCPOSITIVEREAL",
         };
@@ -89,7 +89,7 @@ namespace BIMinFormation.Ids
                 return IfcValueKind.Unknown;
             }
 
-            if (OtherReals.Contains(dataType) || dataType.EndsWith("MEASURE", StringComparison.Ordinal))
+            if (OtherReals.Contains(dataType) || dataType.EndsWith("MEASURE", StringComparison.OrdinalIgnoreCase))
             {
                 return IfcValueKind.Real;
             }

@@ -35,13 +35,21 @@ namespace BIMinFormation.Core.Prevalidation
         /// <summary>Quantity calculated by the exporter (Qto): nothing to do in the model.</summary>
         public bool ByExporter { get; }
 
-        public RequirementCheck(Facet facet, CheckStatus status, string label, string? reason, bool byExporter = false)
+        /// <summary>
+        /// The IFC entity of the exporter's copy the result came from (the IfcSlab parts of an IfcRoof…), when it is not the
+        /// element itself; <c>null</c> otherwise. The explanations that look at the element's entity do not apply to it.
+        /// </summary>
+        public string? CopyEntity { get; }
+
+        public RequirementCheck(Facet facet, CheckStatus status, string label, string? reason, bool byExporter = false,
+            string? copyEntity = null)
         {
             Facet = facet;
             Status = status;
             Label = label;
             Reason = reason;
             ByExporter = byExporter;
+            CopyEntity = copyEntity;
         }
 
         public override string ToString() => Label + (Reason != null ? ": " + Reason : "");
@@ -155,6 +163,7 @@ namespace BIMinFormation.Core.Prevalidation
                     var result = SpecificationEvaluator.EvaluateElement(specification, element, model);
                     bySpecification[specification].Add(new ElementCheck(element, specification.Requirements.Facets
                         .Select(f => ZeroInPositive(f, element, schema)
+                                     ?? NotWritten(f, element, schema, exporter)
                                      ?? Check(f, result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result, schema, exporter))
                         .ToList()));
                 }
@@ -186,6 +195,63 @@ namespace BIMinFormation.Core.Prevalidation
                 ? new RequirementCheck(facet, CheckStatus.Fail, Label(facet), Tr.T("valor ") + value + Tr.T(": medida positiva, o exportador não escreve zero"))
                 : null;
         }
+
+        /// <summary>
+        /// A required attribute this Revit measurably does not write for the element's entity (<c>none</c> in the paths file,
+        /// e.g. IfcWindowType.PartitioningType in 2027): it fails in the IFC whatever the model holds. The facet alone does not
+        /// know the entity (<see cref="ValueOrigins"/>), so the element's entity is looked up here.
+        /// </summary>
+        private static RequirementCheck? NotWritten(Facet facet, ElementState element, IfcSchemaCatalog schema, ExporterCatalog exporter)
+        {
+            if (!(facet is AttributeFacet { Name: SimpleValue { Text: { Length: > 0 } name } } attribute)
+                || facet.Cardinality != FacetCardinality.Required)
+                return null;
+            var found = AttributePaths.Find(schema, element.Entity, name, exporter.Year);
+            if (found == null)
+            {
+                // no line: the inventory of the exporter's code decides (plan I.19 Z3); an attribute the schema lacks for the
+                // entity, or a year without inventory, stays with the engine
+                if (schema.Entity(element.Entity) == null || schema.Attribute(element.Entity, name) == null
+                    || !(ExporterMap.For(exporter.Year) is { } map))
+                    return null;
+                return map.Writes(schema, element.Entity, name)
+                    ? new RequirementCheck(facet, CheckStatus.Unknown, Label(facet), UnmappedText())
+                    : new RequirementCheck(facet, CheckStatus.Fail, Label(facet),
+                        NotInCodeText(schema.Entity(element.Entity)!.Name, name, map));
+            }
+
+            if (!(found is { Kind: AttributePathKind.None } path)) return null;
+            // the exporter always writes the same text (cause=fixed:, plan I.19 Z2): met when the facet accepts it
+            if (FixedValue(path) is { } written && (attribute.Value == null || ValueMatcher.Matches(attribute.Value, written)))
+                return new RequirementCheck(facet, CheckStatus.Pass, Label(facet), null);
+            return new RequirementCheck(facet, CheckStatus.Fail, Label(facet),
+                NotWrittenText(schema.Entity(element.Entity)?.Name ?? element.Entity, name, path, exporter.Year));
+        }
+
+        /// <summary>An attribute no exporter function writes for the entity (inventory of the code, plan I.19 Z3).</summary>
+        public static string NotInCodeText(string entity, string attribute, ExporterMap map) =>
+            Tr.T("não sai deste Revit: o exportador do Revit ") + map.Year + Tr.T(" não grava ") + attribute + Tr.T(" no ") + entity
+            + Tr.T(" (código revit-ifc ") + map.Branch + ")";
+
+        /// <summary>An attribute the exporter's code writes, with no path in the plugin yet (plan I.19 Z3).</summary>
+        public static string UnmappedText() =>
+            Tr.T("o exportador grava este atributo, mas o plugin ainda não mapeou de onde: confira no IFC");
+
+        /// <summary>The text the exporter always writes (<c>cause=fixed:</c>), or <c>null</c>.</summary>
+        public static string? FixedValue(AttributePath path) =>
+            path.Cause != null && path.Cause.StartsWith("fixed:", System.StringComparison.Ordinal) ? path.Cause.Substring(6) : null;
+
+        /// <summary>Why a required attribute with a <c>none</c> path cannot be met (pre-validation and the Data window).</summary>
+        public static string NotWrittenText(string entity, string attribute, AttributePath path, int year) =>
+            (FixedValue(path) is { } written
+                ? Tr.T("não sai deste Revit: o exportador do Revit ") + year + Tr.T(" escreve sempre ") + written + Tr.T(" em ")
+                  + attribute + Tr.T(" no ") + entity
+                : path.Cause == "schema"
+                    ? Tr.T("não sai deste Revit: o exportador do Revit ") + year + Tr.T(" não escreve ") + attribute
+                      + Tr.T(" no ") + entity + Tr.T(" neste esquema do IFC")
+                    : Tr.T("não sai deste Revit: medido que o exportador do Revit ") + year + Tr.T(" não escreve ") + attribute
+                      + Tr.T(" no ") + entity)
+            + (path.TypeObject != null ? Tr.T(" (só no ") + path.TypeObject + ")" : "");
 
         /// <summary>Status of a requirement from the engine result (<c>null</c> = met in the model).</summary>
         public static RequirementCheck Check(Facet facet, FacetResult? failure, IfcSchemaCatalog schema, ExporterCatalog exporter)
@@ -227,6 +293,12 @@ namespace BIMinFormation.Core.Prevalidation
             {
                 case MaterialFacet _:
                     return new RequirementCheck(facet, CheckStatus.Unknown, label, Tr.T("conferir na modelagem (") + text + ")");
+                case PartOfFacet { Relation: "IFCRELCONTAINEDINSPATIALSTRUCTURE" } when reason == FailureReason.RelationEntity
+                                                                                     && failure.Actual == "IFCSPACE":
+                    // read in revit-ifc Release_27.x.x (FamilyInstanceExporter, default branch): a family instance inside a room
+                    // goes into the IfcSpace, not into the storey (the IFC check of 11/12/2026 showed it)
+                    return new RequirementCheck(facet, CheckStatus.Fail, label, Tr.T("não sai deste Revit: o elemento está dentro de um ambiente, ")
+                        + Tr.T("e o exportador do Revit põe a família que está num ambiente contida no IfcSpace, não no pavimento"));
                 case PartOfFacet _:
                     return new RequirementCheck(facet, CheckStatus.Unknown, label, Tr.T("conferir na modelagem (") + text + ")");
                 case ClassificationFacet _ when reason != FailureReason.Prohibited:

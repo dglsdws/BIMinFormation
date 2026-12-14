@@ -143,11 +143,15 @@ namespace BIMinFormation.Rules
             return actual >= low - slack && actual <= high + slack;
         }
 
-        /// <summary>Number in XSD lexical form (decimal point, optional exponent; no comma).</summary>
+        /// <summary>
+        /// Number in XSD lexical form (decimal point, optional exponent; no comma), and finite: "1e400" is infinity in .NET
+        /// Core and an overflow in .NET Framework, never a value the IFC can hold (report of 14/12/2026, EC-02).
+        /// </summary>
         public static bool TryParseNumber(string text, out double value)
         {
             if (NumberLexical.IsMatch(text)
-                && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && IsFinite(value))
             {
                 return true;
             }
@@ -155,6 +159,18 @@ namespace BIMinFormation.Rules
             value = 0;
             return false;
         }
+
+        /// <summary>Neither infinity nor NaN (net48 has no <c>double.IsFinite</c>).</summary>
+        public static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        /// <summary>
+        /// Rounds to 12 significant digits, which drops the binary noise of a conversion (0.15000000000000002 → 0.15); 0,
+        /// infinities and NaN stay as they are.
+        /// </summary>
+        public static double Clean(double value) =>
+            value == 0 || !IsFinite(value)
+                ? value
+                : double.Parse(value.ToString("G12", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 
         public static bool TryParseBoolean(string text, out bool value)
         {

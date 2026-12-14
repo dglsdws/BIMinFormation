@@ -40,17 +40,30 @@ namespace BIMinFormation.Revit.UI
             if (pending != null) Marks.Add(node, new Mark { Pending = pending.Value, Elements = elements });
         }
 
-        /// <summary>The situation shown to the right of a node ("ok", "3 pendente(s)", "12 pendente(s) em 4", "" = nothing required).</summary>
+        /// <summary>
+        /// The situation shown to the right of a node: only what is pending is marked, a red dot and the count ("● 3",
+        /// "● 12 em 4"); ok and nothing required show nothing (plan, I.25 A2 item 2).
+        /// </summary>
         public static string StatusOf(TreeNode node)
         {
-            if (!Marks.TryGetValue(node, out var mark)) return "";
-            if (mark.Pending == 0) return "ok";
+            if (!Marks.TryGetValue(node, out var mark) || mark.Pending == 0) return "";
+            return "● " + mark.Pending + (mark.Elements > 0 ? Tr.T(" em ") + mark.Elements : "");
+        }
+
+        /// <summary>The whole situation of a node, for its tooltip ("3 pendente(s)", "12 pendente(s) em 4"); "" = not pending.</summary>
+        public static string LongStatusOf(TreeNode node)
+        {
+            if (!Marks.TryGetValue(node, out var mark) || mark.Pending == 0) return "";
             return mark.Pending + Tr.T(" pendente(s)") + (mark.Elements > 0 ? Tr.T(" em ") + mark.Elements : "");
         }
 
-        /// <summary>Color of the situation of a node.</summary>
+        /// <summary>The legend of the lists (plan, I.25): only the pending mark, since ok is not marked.</summary>
+        public static Label ListLegend() =>
+            new Label { Text = "● " + Tr.T("pendente"), AutoSize = true, ForeColor = UiKit.Pending, Padding = UiKit.Px(0, 3, 8, 0) };
+
+        /// <summary>Color of the situation of a node: only a pending one shows a situation since I.25 (ok is not marked).</summary>
         public static Color ColorOf(TreeNode node) =>
-            !Marks.TryGetValue(node, out var mark) ? UiKit.Muted : mark.Pending > 0 ? UiKit.Pending : UiKit.Done;
+            Marks.TryGetValue(node, out var mark) && mark.Pending > 0 ? UiKit.Pending : UiKit.Muted;
 
         /// <summary>Color of the situation column of the fields panel.</summary>
         public static Color ColorOf(CellStatus? status) => status switch
@@ -58,26 +71,9 @@ namespace BIMinFormation.Revit.UI
             CellStatus.Ok or CellStatus.Automatic => UiKit.Done,
             CellStatus.Changed => Changed,
             CellStatus.Manual => UiKit.Warning, // "a conferir", as in the Pre-validation
-            CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited => UiKit.Pending,
+            CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited or CellStatus.NotExportable => UiKit.Pending,
             _ => UiKit.Muted,
         };
-
-        /// <summary>The legend of the lists: "■ pendente ■ ok · sem cor: nada exigido", docked at the top.</summary>
-        public static Control Legend()
-        {
-            var legend = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = UiKit.Px(0, 2, 4, 4) };
-            legend.Controls.Add(LegendMark(Tr.T("pendente"), ViewColor.Fail));
-            legend.Controls.Add(LegendMark("ok", ViewColor.Ok));
-            legend.Controls.Add(new Label { Text = Tr.T("sem cor: nada exigido"), AutoSize = true, ForeColor = UiKit.Muted, Padding = UiKit.Px(8, 3, 0, 0) });
-            return legend;
-        }
-
-        /// <summary>One square of a legend, in the color the view gets (the Pre-validation legend uses it too).</summary>
-        public static Label LegendMark(string text, ViewColor color)
-        {
-            var c = ViewColors.ColorOf(color);
-            return new Label { Text = "■ " + text, AutoSize = true, Padding = UiKit.Px(8, 3, 0, 0), ForeColor = Color.FromArgb(c.Red, c.Green, c.Blue) };
-        }
 
         /// <summary>
         /// Draws a node of a list (<see cref="TreeViewDrawMode.OwnerDrawText"/>): the name, highlighted when

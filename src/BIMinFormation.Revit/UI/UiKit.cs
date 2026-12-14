@@ -107,6 +107,7 @@ namespace BIMinFormation.Revit.UI
                 }
             }
 
+            RepaintSelfPainted();
             ConformityPane.ApplyTheme();
         }
 
@@ -393,19 +394,21 @@ namespace BIMinFormation.Revit.UI
         /// chosen in the accent color, white and bold, with a bar under it; the others in the window color. The strip keeps no
         /// state: it follows <see cref="TabControl.SelectedIndex"/> (a change undone by the window shows at once).
         /// </summary>
-        public static Control TabStrip(TabControl tabs, params string[] titles)
+        public static Control TabStrip(TabControl tabs)
         {
             var strip = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = Px(8, 6, 8, 0), Margin = Padding.Empty,
             };
             var buttons = new List<RadioButton>();
-            for (int i = 0; i < titles.Length; i++)
+            var tips = new ToolTip();
+            strip.Disposed += (s, e) => tips.Dispose();
+            for (int i = 0; i < tabs.TabPages.Count; i++)
             {
                 int index = i;
                 var button = new RadioButton
                 {
-                    Text = titles[i],
+                    Text = tabs.TabPages[i].Text,
                     Appearance = Appearance.Button,
                     FlatStyle = FlatStyle.Flat,
                     AutoSize = true,
@@ -427,6 +430,14 @@ namespace BIMinFormation.Revit.UI
                     e.Graphics.FillRectangle(bar, 0, button.Height - Px(3), button.Width, Px(3));
                 };
                 KeepColors(button);
+                // the title follows the page (the language changed with the window open, plan I.17 R4-02)
+                tabs.TabPages[i].TextChanged += (s, e) =>
+                {
+                    button.Text = tabs.TabPages[index].Text;
+                    tips.SetToolTip(button, tabs.TabPages[index].ToolTipText);
+                };
+                // the IFC name of the tab in its tooltip (plan, I.25 A2 item 8)
+                tips.SetToolTip(button, tabs.TabPages[i].ToolTipText);
                 buttons.Add(button);
                 strip.Controls.Add(button);
             }
@@ -437,7 +448,8 @@ namespace BIMinFormation.Revit.UI
                 for (int i = 0; i < buttons.Count; i++)
                 {
                     var button = buttons[i];
-                    bool chosen = i == tabs.SelectedIndex;
+                    // -1 until the control exists: the first page is the one shown
+                    bool chosen = i == Math.Max(0, tabs.SelectedIndex);
                     button.Checked = chosen;
                     button.BackColor = chosen ? theme.Accent : theme.Surface;
                     button.ForeColor = chosen ? theme.AccentText : theme.Muted;
@@ -450,6 +462,9 @@ namespace BIMinFormation.Revit.UI
             }
 
             tabs.SelectedIndexChanged += (s, e) => Update();
+            // a page chosen before the window exists raises no event
+            tabs.HandleCreated += (s, e) => Update();
+            strip.HandleCreated += (s, e) => Update();
             strip.BackColorChanged += (s, e) => Update(); // the theme changed (ApplyTheme paints the strip)
             Update();
             return strip;
@@ -471,6 +486,22 @@ namespace BIMinFormation.Revit.UI
             form.KeyPreview = true;
             // the palette of the plugin (plan, I.15 U6): painted when the window is created, with every control already in it
             form.HandleCreated += (s, e) => ApplyTheme(form);
+        }
+
+        /// <summary>
+        /// Shrinks and moves a form back inside the working area of the screen it ended on (plan, I.18 lot X3, R5-06): a size
+        /// remembered from a bigger screen, or <c>CenterParent</c> landing off screen (Revit minimized or on another
+        /// monitor), can leave part of the window, including its buttons, outside every screen. Call on <c>Shown</c>, after
+        /// the final size is set.
+        /// </summary>
+        public static void FitToScreen(Form form)
+        {
+            var area = Screen.FromControl(form).WorkingArea;
+            var size = new Size(Math.Min(form.Width, area.Width), Math.Min(form.Height, area.Height));
+            if (size != form.Size) form.Size = size;
+            int x = Math.Max(area.X, Math.Min(form.Location.X, area.Right - form.Width));
+            int y = Math.Max(area.Y, Math.Min(form.Location.Y, area.Bottom - form.Height));
+            if (x != form.Location.X || y != form.Location.Y) form.Location = new Point(x, y);
         }
 
         public static DataGridView Grid()
@@ -520,7 +551,129 @@ namespace BIMinFormation.Revit.UI
             return button;
         }
 
-        /// <summary>Bottom bar with the summary on the left and the buttons on the right.</summary>
+        /// <summary>Controls that paint themselves again when the theme changes (primary buttons, segmented filters).</summary>
+        private static readonly List<(WeakReference<Control> Control, Action Repaint)> SelfPainted = new List<(WeakReference<Control>, Action)>();
+
+        private static void AddSelfPainted(Control control, Action repaint)
+        {
+            SelfPainted.RemoveAll(p => !p.Control.TryGetTarget(out _));
+            SelfPainted.Add((new WeakReference<Control>(control), repaint));
+            KeepColors(control);
+            repaint();
+        }
+
+        /// <summary>Paints again the controls of <see cref="AddSelfPainted"/> (after <see cref="ThemeChanged"/>).</summary>
+        private static void RepaintSelfPainted()
+        {
+            foreach (var (reference, repaint) in SelfPainted.ToList())
+            {
+                if (reference.TryGetTarget(out var control) && !control.IsDisposed) repaint();
+            }
+        }
+
+        /// <summary>
+        /// The one button of the main action of a window (plan, I.25): the accent blue (<c>#0B6FA4</c>), white text, at the
+        /// right end of the footer. Turned off, it takes the color of a common button.
+        /// </summary>
+        public static Button PrimaryButton(string text, EventHandler click, int width = 110)
+        {
+            var button = Button(text, click, width);
+            MakePrimary(button);
+            return button;
+        }
+
+        /// <summary>Turns a button into the main one of its window (<see cref="PrimaryButton"/>).</summary>
+        public static void MakePrimary(Button button)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.UseVisualStyleBackColor = false;
+            void Repaint()
+            {
+                var theme = Theme;
+                button.BackColor = button.Enabled ? theme.Accent : theme.IsDark ? theme.Button : SystemColors.ControlLight;
+                button.ForeColor = button.Enabled ? theme.AccentText : theme.DisabledText;
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(9, 92, 136);
+                button.FlatAppearance.MouseDownBackColor = Color.FromArgb(4, 62, 94);
+            }
+
+            button.EnabledChanged += (s, e) => Repaint();
+            HookDisabled(button);
+            AddSelfPainted(button, Repaint);
+        }
+
+        /// <summary>
+        /// Radio buttons drawn as one bar of buttons (Exigidos | Pendentes | Todos; plan, I.25 A2 item 5): the one chosen in
+        /// the accent color.
+        /// </summary>
+        public static FlowLayoutPanel Segmented(params RadioButton[] buttons)
+        {
+            var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Px(0, 0, 12, 0), Padding = Padding.Empty };
+            foreach (var button in buttons)
+            {
+                button.Appearance = Appearance.Button;
+                button.FlatStyle = FlatStyle.Flat;
+                button.AutoSize = true;
+                button.TextAlign = ContentAlignment.MiddleCenter;
+                button.Margin = Padding.Empty;
+                button.Padding = Px(8, 2, 8, 2);
+                button.MinimumSize = new Size(0, Px(26));
+                void Repaint()
+                {
+                    var theme = Theme;
+                    button.FlatAppearance.BorderColor = button.Checked ? theme.Accent : theme.IsDark ? theme.Border : SystemColors.ControlDark;
+                    button.FlatAppearance.CheckedBackColor = theme.Accent;
+                    button.FlatAppearance.MouseOverBackColor = button.Checked ? theme.Accent : theme.Hover;
+                    button.BackColor = button.Checked ? theme.Accent : theme.IsDark ? theme.Button : theme.Window;
+                    button.ForeColor = button.Checked ? theme.AccentText : theme.Text;
+                }
+
+                button.CheckedChanged += (s, e) => Repaint();
+                AddSelfPainted(button, Repaint);
+                bar.Controls.Add(button);
+            }
+
+            return bar;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, string lParam);
+
+        /// <summary>A search box with "Procurar" written inside while empty (one name in every window, plan I.25).</summary>
+        public static TextBox SearchBox(int width = 0)
+        {
+            var box = new TextBox();
+            if (width > 0) box.Width = Px(width);
+            box.HandleCreated += (s, e) =>
+            {
+                try
+                {
+                    SendMessage(box.Handle, 0x1501, (IntPtr)1, Ids.Tr.T("Procurar")); // EM_SETCUEBANNER
+                }
+                catch (Exception ex)
+                {
+                    Log.Info("Search box: no cue banner (" + ex.Message + ")");
+                }
+            };
+            return box;
+        }
+
+        /// <summary>A button that opens a menu under it ("Colar ▾", "⋯").</summary>
+        public static Button MenuButton(string text, ContextMenuStrip menu, int width = 40)
+        {
+            Button? button = null;
+            button = Button(text, (s, e) => menu.Show(button!, new Point(0, button!.Height)), width);
+            return button;
+        }
+
+        /// <summary>The bar of filters and search under the tabs (plan, I.25: tabs → filters and search → content → footer).</summary>
+        public static FlowLayoutPanel FilterBar() =>
+            new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = Px(12, 6, 12, 6) };
+
+        /// <summary>
+        /// Bottom bar with the notice on the left and the buttons on the right (plan, I.25): the buttons in the order given,
+        /// the main one (<see cref="PrimaryButton"/>) last, at the right end.
+        /// </summary>
         public static Panel Footer(Label summary, params Button[] buttons)
         {
             int height = buttons.Length == 0 ? Px(28) : buttons.Max(b => b.Height);
@@ -535,11 +688,28 @@ namespace BIMinFormation.Revit.UI
             flow.Controls.AddRange(buttons);
             summary.Dock = DockStyle.Fill;
             summary.TextAlign = ContentAlignment.MiddleLeft;
-            // a text longer than the room ends in "…" and shows whole in the tooltip (I.14 R3-09)
-            summary.AutoEllipsis = true;
+            // a text longer than the room wraps and the bar grows, nothing cut (plan, I.25 A1; I.14 R3-09; live test of
+            // 13/12/2026: "O modelo não…" was cut in the Data and the Settings)
+            summary.AutoSize = false;
+            summary.AutoEllipsis = false;
             summary.ForeColor = Muted;
             panel.Controls.Add(summary);
             panel.Controls.Add(flow);
+
+            void Fit()
+            {
+                int width = Math.Max(Px(40), panel.ClientSize.Width - panel.Padding.Horizontal - flow.Width - summary.Padding.Horizontal);
+                int text = string.IsNullOrEmpty(summary.Text) ? 0
+                    : TextRenderer.MeasureText(summary.Text, summary.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height
+                      + summary.Padding.Vertical;
+                int needed = Math.Max(height, text) + Px(16);
+                if (panel.Height != needed) panel.Height = needed;
+            }
+
+            panel.Resize += (s, e) => Fit();
+            flow.SizeChanged += (s, e) => Fit();
+            summary.TextChanged += (s, e) => Fit();
+            summary.FontChanged += (s, e) => Fit();
             return panel;
         }
     }
@@ -604,8 +774,11 @@ namespace BIMinFormation.Revit.UI
         /// <summary>Lines of the grid, button borders, and the chosen line of the fields grid.</summary>
         public Color Border { get; private set; }
 
-        /// <summary>The chosen line of the fields grid (the light theme: the gray of before).</summary>
-        public Color Selection => Border;
+        /// <summary>
+        /// The chosen line of the fields grid (the light theme: the gray of before). In the dark theme it is darker than the border,
+        /// so the red "pendente" stays at 4.5:1 or more on it (plan, I.17 W3 item 1).
+        /// </summary>
+        public Color Selection { get; private set; }
 
         /// <summary>The chosen node of a list.</summary>
         public Color Highlight { get; private set; }
@@ -646,6 +819,7 @@ namespace BIMinFormation.Revit.UI
             Muted = Color.FromArgb(105, 105, 105),
             DisabledText = SystemColors.GrayText,
             Border = SystemColors.ControlLight,
+            Selection = SystemColors.ControlLight,
             Highlight = SystemColors.Highlight,
             HighlightText = SystemColors.HighlightText,
             // white on it passes 4.5:1 (the Revit blue #0696D7 gives about 3.4)
@@ -671,6 +845,7 @@ namespace BIMinFormation.Revit.UI
             Muted = Color.FromArgb(165, 165, 165),
             DisabledText = Color.FromArgb(140, 140, 140),
             Border = Color.FromArgb(70, 70, 74),
+            Selection = Color.FromArgb(46, 46, 50),
             Highlight = Color.FromArgb(11, 111, 164),
             HighlightText = Color.White,
             Accent = Color.FromArgb(11, 111, 164),

@@ -99,6 +99,12 @@ namespace BIMinFormation.Core.Mapping
             if (requested != null && format == MappingFormat.PerPropertySet)
             {
                 items.Add(Tr.T("O botão Exportar do plugin já grava o modelo de parâmetros assim; à mão, é preciso desmarcar o resto."));
+                var added = onlyRequested!.AddedByExporter(schema, exporter);
+                if (added.Count > 0)
+                {
+                    items.Add(Tr.T("O exportador do Revit ") + exporter.Year + Tr.T(" calcula e grava no tipo, mesmo sem pedido: ")
+                              + string.Join(", ", added) + Tr.T(". Nenhuma opção da exportação as tira."));
+                }
             }
 
             if (origins.Contains(ValueOrigin.CustomParameter) || specifications.Any(s => s.Applicability.Facets.OfType<PropertyFacet>().Any()))

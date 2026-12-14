@@ -20,11 +20,18 @@ namespace BIMinFormation.Revit.UI
     {
         private readonly Document _document;
         private PluginContext _context;
-        private readonly TreeView _tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, DrawMode = TreeViewDrawMode.OwnerDrawText };
+        private readonly TreeView _tree = new TreeView { Dock = DockStyle.Fill, HideSelection = false, DrawMode = TreeViewDrawMode.OwnerDrawText, ShowNodeToolTips = true };
         private readonly FieldsPanel _panel;
         private readonly CheckBox _storey = new CheckBox { AutoSize = true, Padding = UiKit.Px(12, 4, 12, 4) };
         private SpatialNode? _current;
         private bool _loading;
+
+        /// <summary>The column on the left as in the Elements (plan, I.25 A2 item 1): Procurar and "Só os pendentes".</summary>
+        private readonly System.Windows.Forms.TextBox _search = UiKit.SearchBox();
+        private readonly CheckBox _onlyPending = new CheckBox { Dock = DockStyle.Top, AutoSize = true, Padding = UiKit.Px(4, 4, 4, 4) };
+
+        /// <summary>Every item of the tree read (the filters hide some; the total and the colors count all of them).</summary>
+        private List<SpatialNode> _all = new List<SpatialNode>();
 
         /// <summary>The tree follows the Revit selection now: the choice is not sent back to the view.</summary>
         private bool _followingRevit;
@@ -37,19 +44,34 @@ namespace BIMinFormation.Revit.UI
             _document = document;
             _context = context;
             _panel = new FieldsPanel(document, context, parametersFile, view => Rebuild(view),
-                Tr.T("Grava nos parâmetros que o exportador lê (Informações do projeto, nível, ambiente)."), CloseButton());
+                Tr.T("Grava nos parâmetros que o exportador lê (Informações do projeto, nível, ambiente)."), ColorButton(DataTab.Spatial), CloseButton());
             _panel.Runner = Run;
             _panel.ContextChanged = LinksSaved;
             _panel.Applied += (s, e) => LoadTree();
             _storey.Text = Tr.T("Pavimento de construção (sai como IfcBuildingStorey)");
             _storey.CheckedChanged += (s, e) => { if (!_loading) Run(Tr.T("pavimento de construção"), ToggleStorey); };
 
-            var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1 };
+            _onlyPending.Text = Tr.T("Só os pendentes");
+            _onlyPending.CheckedChanged += (s, e) => Run(Tr.T("ler os elementos"), () => LoadTree(keepTyped: true));
+            var searchDelay = new System.Windows.Forms.Timer { Interval = 300 };
+            Disposed += (s, e) => searchDelay.Dispose();
+            searchDelay.Tick += (s, e) =>
+            {
+                searchDelay.Stop();
+                Run(Tr.T("ler os elementos"), () => LoadTree(keepTyped: true));
+            };
+            _search.TextChanged += (s, e) => { searchDelay.Stop(); searchDelay.Start(); };
+            var searchRow = new System.Windows.Forms.Panel { Dock = DockStyle.Top, Height = _search.PreferredHeight + UiKit.Px(10), Padding = UiKit.Px(4, 6, 4, 2) };
+            _search.Dock = DockStyle.Fill;
+            searchRow.Controls.Add(_search);
+
+            var split = ListSplit();
             split.Panel1.Controls.Add(_tree);
-            split.Panel1.Controls.Add(LegendWithColors(DataTab.Spatial));
+            split.Panel1.Controls.Add(ListFooter());
+            split.Panel1.Controls.Add(_onlyPending);
+            split.Panel1.Controls.Add(searchRow);
             split.Panel2.Controls.Add(_panel);
             Controls.Add(split);
-            Load += (s, e) => split.SplitterDistance = UiKit.Px(300);
 
             _tree.BeforeSelect += (s, e) =>
             {
@@ -137,14 +159,15 @@ namespace BIMinFormation.Revit.UI
                 _pending = Pendencies.Of(_document, _context);
                 _site = Pendencies.ProjectLevel(_document, _context, Adapter.ModelReader.SiteSuffix);
                 _building = Pendencies.ProjectLevel(_document, _context, "");
-                _tree.Nodes.Add(Add(root));
+                _all = Flatten(root).ToList();
+                if (Add(root) is { } top) _tree.Nodes.Add(top);
                 _tree.ExpandAll();
                 var selected = keep == null ? null
                     : Nodes(_tree.Nodes).FirstOrDefault(n => n.Tag is SpatialNode s && s.Element.IsValidObject && keep.Element.IsValidObject
                                                              && s.Element.Id == keep.Element.Id
                                                              && (s.Kind == keep.Kind || s.Element is Level && keep.Element is Level));
                 if (keep != null && selected == null) keepTyped = false; // the item left the model: its values with it
-                _tree.SelectedNode = selected ?? _tree.Nodes[0];
+                _tree.SelectedNode = selected ?? (_tree.Nodes.Count > 0 ? _tree.Nodes[0] : null);
                 _tree.SelectedNode?.EnsureVisible();
             }
             finally
@@ -155,6 +178,18 @@ namespace BIMinFormation.Revit.UI
 
             ShowNode(_tree.SelectedNode?.Tag as SpatialNode, keepTyped);
             Host.RepaintColors(DataTab.Spatial);
+            UpdateTotal();
+        }
+
+        /// <summary>Total of pendencies of the tree: terrain, building, storeys and spaces (plan, I.18 lot X5).</summary>
+        private void UpdateTotal()
+        {
+            var shown = new HashSet<long>(_all
+                .Where(s => s.Kind is SpatialKind.Storey or SpatialKind.Space && s.Element.IsValidObject).Select(s => s.Element.Id.IdValue()));
+            var counts = _pending.Where(p => shown.Contains(p.Key)).Select(p => p.Value).ToList();
+            if (_site != null) counts.Add(_site.Value);
+            if (_building != null) counts.Add(_building.Value);
+            ShowTotal(counts.Count == 0 ? (int?)null : counts.Sum(), counts.Count(c => c > 0));
         }
 
         /// <summary>The spaces (and storeys) something is required of: red pending, green ok (plan, I.10 F2, item 7).</summary>
@@ -177,12 +212,24 @@ namespace BIMinFormation.Revit.UI
             _ => _pending.TryGetValue(node.Element.Id.IdValue(), out int count) ? count : (int?)null,
         };
 
-        private TreeNode Add(SpatialNode node)
+        private static IEnumerable<SpatialNode> Flatten(SpatialNode node) => new[] { node }.Concat(node.Children.SelectMany(Flatten));
+
+        /// <summary>
+        /// The node and its children that pass the filters (the search in the name, "Só os pendentes"); a node that does not
+        /// pass stays when a child does, to keep the path. <c>null</c> = neither it nor its children.
+        /// </summary>
+        private TreeNode? Add(SpatialNode node)
         {
+            var children = node.Children.Select(Add).Where(c => c != null).ToList();
+            string filter = _search.Text.Trim();
+            bool own = (filter.Length == 0 || node.Text.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                       && (!_onlyPending.Checked || PendingOf(node) > 0);
+            if (!own && children.Count == 0) return null;
             var tree = new TreeNode(node.Text) { Tag = node };
-            if (node.Kind == SpatialKind.Level) tree.ForeColor = UiKit.Muted;
+            if (node.Kind == SpatialKind.Level || !own) tree.ForeColor = UiKit.Muted;
             StatusStyle.Paint(tree, PendingOf(node));
-            foreach (var child in node.Children) tree.Nodes.Add(Add(child));
+            tree.ToolTipText = StatusStyle.LongStatusOf(tree);
+            foreach (var child in children) tree.Nodes.Add(child!);
             return tree;
         }
 
@@ -192,7 +239,13 @@ namespace BIMinFormation.Revit.UI
         private void ShowNode(SpatialNode? node, bool keepTyped = false)
         {
             _current = node;
-            if (node == null) return;
+            if (node == null)
+            {
+                // the filters left nothing (plan, I.25 A2 item 7: only one sentence)
+                _panel.SetTop(null);
+                _panel.Show(new FieldView { Entity = "IfcSpatialElement" }, Tr.T("Nenhum item com estes filtros."));
+                return;
+            }
             bool level = node.Element is Level;
             _loading = true;
             _storey.Checked = level && SpatialService.IsStorey((Level)node.Element);
@@ -211,7 +264,7 @@ namespace BIMinFormation.Revit.UI
 
             var view = SpatialService.View(_document, _context, node)
                        ?? new FieldView { Entity = Tr.T("nível"), GlobalId = null };
-            _panel.Show(view, extra, keepTyped);
+            _panel.Show(view, extra, keepTyped, node.Text);
         }
 
         private void ToggleStorey()

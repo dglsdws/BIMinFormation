@@ -57,7 +57,21 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>The rows are being built: the grid events do not count as typing.</summary>
         private bool _filling;
-        private readonly Label _header = new Label { Dock = DockStyle.Top, AutoSize = false, Padding = UiKit.Px(12, 8, 12, 4) };
+        /// <summary>
+        /// The header of the item (plan, I.25 A2 item 3): one line with the name (and level), and at the right "N fichas" (the
+        /// names in the tooltip) and the GlobalId with a link to copy it; a muted line under it only when there is something
+        /// to say (several elements, a note of the owner, what is set in the modelling).
+        /// </summary>
+        private readonly Panel _headerRow = new Panel { Dock = DockStyle.Top, Padding = UiKit.Px(12, 8, 12, 0) };
+        private readonly Label _title = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly FlowLayoutPanel _headerRight = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false };
+        private readonly Label _specsLabel = new Label { AutoSize = true, Padding = UiKit.Px(0, 4, 12, 0) };
+        private readonly Label _guidLabel = new Label { AutoSize = true, Padding = UiKit.Px(0, 4, 4, 0) };
+        private readonly LinkLabel _copyGuid = new LinkLabel { AutoSize = true, Padding = UiKit.Px(0, 4, 0, 0) };
+        private readonly Label _header = new Label { Dock = DockStyle.Top, AutoSize = false, Padding = UiKit.Px(12, 2, 12, 4) };
+
+        /// <summary>The filter bar (Exigidos/Pendentes/Todos, Procurar, Copiar, Colar ▾, Vincular): hidden with no item.</summary>
+        private FlowLayoutPanel _filter = null!;
         private readonly Panel _top = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Label _footer = new Label();
 
@@ -85,9 +99,10 @@ namespace BIMinFormation.Revit.UI
         private readonly Button _apply;
         private readonly Button _copy;
         private readonly Button _paste;
-        private readonly Button _pasteSpecial;
+        private readonly ToolStripMenuItem _pasteItem;
+        private readonly ToolStripMenuItem _pasteSpecialItem;
         private readonly Button _link;
-        private readonly TextBox _search = new TextBox { Width = UiKit.Px(260), Margin = UiKit.Px(0, 1, 0, 0) };
+        private readonly TextBox _search = UiKit.SearchBox(200);
         private readonly Timer _searchDelay = new Timer { Interval = 300 };
 
         /// <summary>What was typed in each line, kept when the filter hides it (Apply writes them all).</summary>
@@ -95,7 +110,16 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>Values the exporter writes that the user unlocked (double click) in this item.</summary>
         private readonly HashSet<FieldItem> _unlocked = new HashSet<FieldItem>();
+
+        /// <summary>Lines the exporter calculates, with nothing typed (the value cell shows "calculado na exportação").</summary>
+        private readonly HashSet<FieldItem> _calculated = new HashSet<FieldItem>();
         private FieldView _view = new FieldView();
+
+        /// <summary>
+        /// The grid was resized while a cell's list was open (maximize/restore, plan I.18 lot X3, R5-07): the classification
+        /// panel beside it (<c>ElementsPage</c>) may have a leftover box drawn too and needs repainting.
+        /// </summary>
+        internal event Action? GridResized;
 
         /// <summary>Shows the fields the exporter of this Revit does not write (Settings; hidden by default, user feedback of 09/12/2026).</summary>
         private readonly bool _showNotExported = PluginSettings.Load().ShowNotExported;
@@ -110,7 +134,10 @@ namespace BIMinFormation.Revit.UI
         /// <summary>Failures of the last Apply (tests: the window not shown does not open message boxes).</summary>
         internal IReadOnlyList<string> LastFailures { get; private set; } = Array.Empty<string>();
 
-        internal string HeaderText => _header.Text;
+        /// <summary>The whole header (tests): name, specifications, GlobalId and notes.</summary>
+        internal string HeaderText => _specsTip + "\n" + _title.Text + "\n" + _guidLabel.Text + (_header.Text.Length > 0 ? "\n" + _header.Text : "");
+
+        private string _specsTip = "";
 
         /// <summary>The situation shown for an IFC name (tests).</summary>
         internal string SituationOf(string ifc) => _rows.First(l => l.Key.Ifc == ifc).Value.Cells[SituationColumn].Value as string ?? "";
@@ -211,7 +238,7 @@ namespace BIMinFormation.Revit.UI
         /// they never disagree (plan, I.15 U3); what the exporter writes, what is ok, locked or linked is not pending.
         /// </summary>
         private bool IsPending(FieldItem item) => item.Required
-            && FieldService.Situation(item, Typed(item), _view.Entity).Status is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited;
+            && FieldService.Situation(item, Typed(item), _view.Entity).Status is { } status && Pendencies.IsPending(status);
 
         private string FilterName => _all.Checked ? "all" : _pending.Checked ? "pending" : "required";
 
@@ -279,40 +306,49 @@ namespace BIMinFormation.Revit.UI
             FilterChosen += OtherFilterChosen;
             _pendingLink.Text = Tr.T("mostrar só as pendentes");
             _pendingLink.LinkClicked += (s, e) => _pending.Checked = true;
-            var filter = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                Padding = UiKit.Px(12, 0, 12, 0),
-                WrapContents = true, // the paste buttons go down at 150% or in a narrow window
-            };
-            filter.Controls.Add(new Label { Text = Tr.T("Mostrar:"), AutoSize = true, Margin = UiKit.Px(0, 4, 8, 0) });
-            filter.Controls.Add(_required);
-            filter.Controls.Add(_pending);
-            filter.Controls.Add(_all);
-            filter.Controls.Add(new Label { Text = Tr.T("Procurar:"), AutoSize = true, Margin = UiKit.Px(24, 4, 8, 0) });
+            // one bar (plan, I.25 A2 item 5): Exigidos | Pendentes | Todos, Procurar, Copiar, Colar ▾, Vincular
+            var filter = _filter = UiKit.FilterBar(); // wraps at 150% or in a narrow window
+            filter.Controls.Add(UiKit.Segmented(_required, _pending, _all));
+            _search.Margin = UiKit.Px(0, 2, 12, 0);
             filter.Controls.Add(_search);
             _tips.SetToolTip(_search, SearchTip);
             // typing waits a moment before rebuilding the lines (hundreds of fields in Todos)
             _search.TextChanged += (s, e) => { _searchDelay.Stop(); _searchDelay.Start(); };
             _searchDelay.Tick += (s, e) => { _searchDelay.Stop(); Fill(); };
 
-            _apply = UiKit.Button(Tr.T("Aplicar"), (s, e) => Runner(Tr.T("Aplicar"), Apply));
-            // copy and paste the filling of an item (plan, I.11 F4)
+            _apply = UiKit.PrimaryButton(Tr.T("Aplicar"), (s, e) => Runner(Tr.T("Aplicar"), Apply));
+            // copy and paste the filling of an item (plan, I.11 F4); paste and paste special in one menu
             _copy = UiKit.Button(Tr.T("Copiar"), (s, e) => CopyFields(), 80);
-            _paste = UiKit.Button(Tr.T("Colar"), (s, e) => PasteFields(false), 80);
-            _pasteSpecial = UiKit.Button(Tr.T("Colar especial..."), (s, e) => PasteFields(true), 120);
+            var pasteMenu = new ContextMenuStrip();
+            _pasteItem = new ToolStripMenuItem(Tr.T("Colar"), null, (s, e) => PasteFields(false))
+            {
+                ToolTipText = Tr.T("Cola os campos copiados que existem aqui; o que não cabe é dito, não gravado. Nada é gravado antes de Aplicar."),
+            };
+            _pasteSpecialItem = new ToolStripMenuItem(Tr.T("Colar especial..."), null, (s, e) => PasteFields(true))
+            {
+                ToolTipText = Tr.T("Escolhe campo a campo o que colar."),
+            };
+            pasteMenu.Items.Add(_pasteItem);
+            pasteMenu.Items.Add(_pasteSpecialItem);
+            _paste = UiKit.MenuButton(Tr.T("Colar ▾"), pasteMenu, 80);
             _tips.SetToolTip(_copy, Tr.T("Copia os valores preenchidos deste item (sem o que é só leitura, escrito pelo exportador ou vinculado)."));
-            _tips.SetToolTip(_paste, Tr.T("Cola os campos copiados que existem aqui; o que não cabe é dito, não gravado. Nada é gravado antes de Aplicar."));
-            _tips.SetToolTip(_pasteSpecial, Tr.T("Escolhe campo a campo o que colar."));
-            // copy and paste in the line of the filter, not in the footer (I.14 R3-09: six buttons left ~120 px to the summary)
-            _copy.Margin = UiKit.Px(24, 0, 0, 2);
-            foreach (var button in new[] { _copy, _paste, _pasteSpecial }) filter.Controls.Add(button);
+            _copy.Margin = UiKit.Px(0, 0, 0, 2);
+            _paste.Margin = UiKit.Px(6, 0, 0, 2);
+            filter.Controls.Add(_copy);
+            filter.Controls.Add(_paste);
+            pasteMenu.Opening += (s, e) => _pasteItem.Enabled = _pasteSpecialItem.Enabled = FieldClipboard.Current != null && _apply.Enabled;
             // link / unlink the line chosen, besides the menu of the right click (plan, I.15 U4)
             _link = UiKit.Button(Tr.T("Vincular..."), (s, e) => LinkButtonClick(), 100);
-            _link.Margin = UiKit.Px(12, 0, 0, 2);
+            _link.Margin = UiKit.Px(6, 0, 0, 2);
             filter.Controls.Add(_link);
             _grid.CurrentCellChanged += (s, e) => UpdateLinkButton();
+            // maximizing/restoring with a cell's list open leaves it drawn twice (plan, I.18 lot X3, R5-07): close the
+            // editor (the value chosen stays, as leaving the cell does) and ask the window to repaint what else may show it
+            _grid.Resize += (s, e) =>
+            {
+                if (_grid.IsCurrentCellInEditMode) _grid.EndEdit();
+                GridResized?.Invoke();
+            };
             _noticeButton.Click += (s, e) => _noticeAction?.Invoke();
             _notice.Controls.Add(_noticeText);
             _notice.Controls.Add(_noticeButton);
@@ -324,15 +360,43 @@ namespace BIMinFormation.Revit.UI
                 _footer.Text = Tr.T("Aguardando o Revit (ele não atende com um comando, um modo de edição ou outra caixa aberta)...");
             };
             _summary.Controls.Add(_summaryText);
-            foreach (Control mark in StatusStyle.Legend().Controls.Cast<Control>().ToList()) _summary.Controls.Add(mark);
+            _title.Font = _bold;
+            _copyGuid.Text = Tr.T("copiar");
+            _copyGuid.LinkClicked += (s, e) =>
+            {
+                if (_view.GlobalId is { Length: > 0 } guid)
+                {
+                    try
+                    {
+                        Clipboard.SetText(guid);
+                        ShowNotice(Tr.T("GlobalId copiado: ") + guid);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Info("GlobalId not copied: " + ex.Message);
+                    }
+                }
+            };
+            _tips.SetToolTip(_copyGuid, Tr.T("Copia o GlobalId para a área de transferência."));
+            _headerRight.Controls.Add(_specsLabel);
+            _headerRight.Controls.Add(_guidLabel);
+            _headerRight.Controls.Add(_copyGuid);
+            _headerRow.Height = Math.Max(TextRenderer.MeasureText("Ag", _bold).Height, UiKit.Px(20)) + UiKit.Px(14);
+            _headerRow.Controls.Add(_title);
+            _headerRow.Controls.Add(_headerRight);
+            _header.ForeColor = UiKit.Muted;
             Controls.Add(_grid);
             Controls.Add(_empty);
+            // the sentence wraps to the width it has now, also after the panel narrows (Phase C UI test of 13/12/2026)
+            _empty.SizeChanged += (s, e) => FitEmpty();
             Controls.Add(filter);
             Controls.Add(_top);
             Controls.Add(_summary);
             Controls.Add(_header);
+            Controls.Add(_headerRow);
             Controls.Add(_notice);
-            var footer = UiKit.Footer(_footer, new[] { _apply }.Concat(buttons).ToArray());
+            // the main action last, at the right end (plan, I.25): the owner's buttons (Colorir a vista, Fechar), then Aplicar
+            var footer = UiKit.Footer(_footer, buttons.Concat(new[] { _apply }).ToArray());
             // the link between the text and the buttons (docked after the buttons, before the text that fills)
             footer.Controls.Add(_pendingLink);
             footer.Controls.SetChildIndex(_pendingLink, 1);
@@ -356,7 +420,20 @@ namespace BIMinFormation.Revit.UI
             var value = Column(Tr.T("Valor"), false, UiKit.Px(300));
             value.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             _grid.Columns.Add(value);
-            _grid.Columns.Add(Column(Tr.T("Situação"), true, UiKit.Px(140)));
+            _grid.Columns.Add(Column(Tr.T("Situação"), true, UiKit.Px(110)));
+            // the gray "calculado na exportação" of an empty value the exporter calculates (only drawn: the cell stays empty)
+            _grid.CellPainting += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex != ValueColumn || e.Graphics == null) return;
+                var row = _grid.Rows[e.RowIndex];
+                if (!(row.Tag is FieldItem item) || !_calculated.Contains(item) || CellText(e.Value).Length > 0) return;
+                if (_grid.IsCurrentCellInEditMode && _grid.CurrentCell?.RowIndex == e.RowIndex && _grid.CurrentCell.ColumnIndex == ValueColumn) return;
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
+                var area = new System.Drawing.Rectangle(e.CellBounds.X + UiKit.Px(4), e.CellBounds.Y, Math.Max(0, e.CellBounds.Width - UiKit.Px(8)), e.CellBounds.Height);
+                TextRenderer.DrawText(e.Graphics, Tr.T("calculado na exportação"), _grid.Font, area, UiKit.Muted,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                e.Handled = true;
+            };
             _grid.DefaultCellStyle.SelectionBackColor = UiKit.Theme.Selection;
             _grid.DefaultCellStyle.SelectionForeColor = UiKit.Theme.Text;
             _grid.DefaultCellStyle.Padding = UiKit.Px(2, 3, 2, 3);
@@ -373,7 +450,29 @@ namespace BIMinFormation.Revit.UI
                 if (_filling || e.RowIndex < 0 || e.ColumnIndex != ValueColumn) return;
                 var row = _grid.Rows[e.RowIndex];
                 if (!(row.Tag is FieldItem item)) return;
-                Changed(item, row, CellText(row.Cells[ValueColumn].Value));
+                string text = CellText(row.Cells[ValueColumn].Value);
+                if (row.Cells[ValueColumn] is DataGridViewComboBoxCell && IsLogical(item)) text = Written(text);
+                Changed(item, row, text);
+                // a value with its unit is shown in SI once the cell is left (plan, I.16 V3), and the footer says the conversion
+                string kept = ToSi(item, text, out string? note);
+                if (kept != text && row.Cells[ValueColumn] is DataGridViewTextBoxCell)
+                {
+                    _filling = true;
+                    try { row.Cells[ValueColumn].Value = kept; }
+                    finally { _filling = false; }
+                }
+
+                // the unit notice goes away when the next value is right; a notice of another kind (a selection with a button) stays
+                // (plan, I.17 R4-04)
+                if (note != null)
+                {
+                    ShowNotice(note);
+                    _unitNotice = true;
+                }
+                else if (_unitNotice)
+                {
+                    ShowNotice(null);
+                }
                 // a value committed (a list chosen, a cell left) in a line that decides a specification: the plan follows it
                 if (item.Decides || AlsoDecides?.Invoke(item) == true) RequestReplan();
             };
@@ -433,11 +532,42 @@ namespace BIMinFormation.Revit.UI
 
         private static string CellText(object? value) => (value as string ?? value?.ToString() ?? "").Replace("\r\n", "\n");
 
+        private static bool IsLogical(FieldItem item) => LogicalText.IsLogical(item);
+
+        private static string Shown(string value) => LogicalText.Shown(value);
+
+        private static string Written(string shown) => LogicalText.Written(shown);
+
         private void Changed(FieldItem item, DataGridViewRow row, string text)
         {
-            _typed[item] = text.Replace("\r\n", "\n");
+            // kept in SI: the situation, the counts and Apply read the value the IFC will have (plan, I.16 V3)
+            _typed[item] = ToSi(item, text.Replace("\r\n", "\n"), out _);
+            RefreshProjectUnitTip(item, row);
             ShowSituation(item, row);
             UpdateCounts();
+        }
+
+        /// <summary>
+        /// The "Na unidade do projeto" line of the value tooltip follows what is typed (plan, I.17 W3 item 2): it used to be built
+        /// only when the line was filled.
+        /// </summary>
+        private void RefreshProjectUnitTip(FieldItem item, DataGridViewRow row)
+        {
+            var cell = row.Cells[ValueColumn];
+            string prefix = Tr.T("Na unidade do projeto: ");
+            var lines = cell.ToolTipText.Split(new[] { Environment.NewLine }, StringSplitOptions.None).ToList();
+            int at = lines.FindIndex(l => l.StartsWith(prefix, StringComparison.Ordinal));
+            if (at < 0 && !(item.Cell?.Spec != null)) return;
+            string shown = Typed(item);
+            string? now = item.Cell?.Spec is { } spec && shown.Length > 0 ? Adapter.RevitSpecs.InProject(_document, spec, shown) : null;
+            if (at >= 0) lines.RemoveAt(at);
+            if (now != null)
+            {
+                int unit = lines.FindIndex(l => l.StartsWith(Tr.T("Instrução do .ids: "), StringComparison.Ordinal));
+                lines.Insert(unit >= 0 ? unit : lines.Count, prefix + now);
+            }
+
+            cell.ToolTipText = string.Join(Environment.NewLine, lines);
         }
 
         /// <summary>What the exporter writes by itself: locked until a double click (user feedback of 09/12/2026).</summary>
@@ -478,7 +608,8 @@ namespace BIMinFormation.Revit.UI
         /// stays in its line (by the key, as after the classification in Apply), and a value typed in a line that decides a
         /// specification plans it again.
         /// </param>
-        internal void Show(FieldView view, string? extraHeader = null, bool keepTyped = false)
+        /// <param name="title">The first line of the header (name and level); <c>null</c> = the name of the item.</param>
+        internal void Show(FieldView view, string? extraHeader = null, bool keepTyped = false, string? title = null)
         {
             var byKey = keepTyped ? TypedByKey() : null;
             var unlocked = keepTyped ? new HashSet<string>(_unlocked.Select(i => i.Key), StringComparer.Ordinal) : null;
@@ -524,8 +655,21 @@ namespace BIMinFormation.Revit.UI
 
             _extra = extraHeader;
             _apply.Enabled = view.Target != null && !_busy;
-            _copy.Enabled = _paste.Enabled = _pasteSpecial.Enabled = _apply.Enabled;
+            _copy.Enabled = _paste.Enabled = _apply.Enabled;
+            _title.Text = title ?? DefaultTitle(view);
             Fill();
+        }
+
+        /// <summary>The name of the item for the header, when the owner gives none.</summary>
+        private static string DefaultTitle(FieldView view)
+        {
+            if (view.Members != null) return view.Members.Count + Tr.T(" elementos");
+            return view.Target switch
+            {
+                null or ProjectInfo => view.Entity,
+                ElementType type => (string.IsNullOrEmpty(type.FamilyName) ? type.Name : type.FamilyName + ": " + type.Name) + " (" + view.Entity + ")",
+                { } element => element.Name + " [" + element.Id.IdValue() + "]",
+            };
         }
 
         private bool _busy;
@@ -549,7 +693,7 @@ namespace BIMinFormation.Revit.UI
             _grid.EditingPanel.UseWaitCursor = busy;
             if (_grid.EditingControl != null) _grid.EditingControl.UseWaitCursor = busy;
             _apply.Enabled = !busy && _view.Target != null;
-            _copy.Enabled = _paste.Enabled = _pasteSpecial.Enabled = _apply.Enabled;
+            _copy.Enabled = _paste.Enabled = _apply.Enabled;
             _waiting.Stop();
             UpdateLinkButton();
             if (busy)
@@ -563,9 +707,13 @@ namespace BIMinFormation.Revit.UI
             }
         }
 
+        /// <summary>The notice shown is the one of a value typed with a unit (<see cref="ToSi"/>): the next right value clears it.</summary>
+        private bool _unitNotice;
+
         /// <summary>The notice line above the footer (e.g. the Revit selection the window did not follow); <c>null</c> hides it.</summary>
         internal void ShowNotice(string? text, string? button = null, Action? click = null)
         {
+            _unitNotice = false; // any other notice is not the unit one (the call of the unit sets it again)
             _notice.Visible = text != null;
             _noticeText.Text = text ?? "";
             _noticeButton.Text = button ?? "";
@@ -574,7 +722,7 @@ namespace BIMinFormation.Revit.UI
         }
 
         /// <summary>The notice shown (tests).</summary>
-        internal string NoticeText => _notice.Visible ? _noticeText.Text : "";
+        internal string NoticeText => _noticeText.Text; // not _notice.Visible: false in a window not shown
 
         private string? _extra;
 
@@ -648,15 +796,32 @@ namespace BIMinFormation.Revit.UI
 
             string entity = _view.Entity;
             var specs = _view.Specifications;
-            _header.Text = (specs.Count == 0
-                               ? Tr.T("Nenhuma ficha dos .ids vale para o ") + entity + Tr.T(": os campos abaixo saem no IFC como estão.")
-                               : specs.Count + Tr.T(" ficha(s) dos .ids valem para o ") + entity + ": " + string.Join(", ", specs.Select(s => s.Name)))
-                           + (_view.Members != null
-                               ? "\n" + _view.Members.Count + Tr.T(" elementos: só os campos que todos têm; o valor informado vale para todos.")
-                               : "\nGlobalId: " + (_view.GlobalId ?? "-"))
-                           + (_extra != null ? "\n" + _extra : "")
-                           + (_view.Notes.Count > 0 ? "\n" + string.Join("; ", _view.Notes.Distinct()) : "");
-            _header.Height = TextRenderer.MeasureText(_header.Text, UiKit.Font).Height + UiKit.Px(16);
+            // the header (plan, I.25 A2 item 3): "N fichas" with the names in the tooltip, the GlobalId with copy, and a muted
+            // line only for what has to be said
+            _specsLabel.Text = specs.Count == 0 ? Tr.T("nenhuma ficha") : specs.Count == 1 ? Tr.T("1 ficha") : specs.Count + Tr.T(" fichas");
+            _specsLabel.ForeColor = specs.Count == 0 ? UiKit.Muted : UiKit.Theme.Text;
+            _specsTip = specs.Count == 0
+                ? Tr.T("Nenhuma ficha dos .ids vale para o ") + entity + Tr.T(": os campos abaixo saem no IFC como estão.")
+                : specs.Count + Tr.T(" ficha(s) dos .ids valem para o ") + entity + ": " + string.Join(", ", specs.Select(s => s.Name));
+            _tips.SetToolTip(_specsLabel, _specsTip);
+            bool single = _view.Members == null && _view.Target != null;
+            _guidLabel.Visible = single;
+            _copyGuid.Visible = single && _view.GlobalId != null;
+            _guidLabel.Text = "GlobalId " + (_view.GlobalId
+                                             ?? (_view.Target is Autodesk.Revit.DB.FamilySymbol ? Tr.T("calculado na exportação") : "-"));
+            _guidLabel.ForeColor = UiKit.Muted;
+            var notes = new List<string>();
+            if (_view.Members != null) notes.Add(_view.Members.Count + Tr.T(" elementos: só os campos que todos têm; o valor informado vale para todos."));
+            if (_extra != null) notes.Add(_extra);
+            if (_view.Notes.Count > 0) notes.Add(string.Join(" ", _view.Notes.Distinct()));
+            _header.Text = string.Join("\n", notes);
+            _header.Visible = notes.Count > 0;
+            _header.Height = notes.Count == 0 ? 0 : TextRenderer.MeasureText(_header.Text, UiKit.Font).Height + UiKit.Px(8);
+
+            // no item (plan, I.25 A2 item 7): only one sentence; header, bar and grid hidden
+            bool none = _view.Target == null && _view.Members == null && _view.Items.Count == 0;
+            _headerRow.Visible = _filter.Visible = !none;
+            if (none) _header.Visible = false;
 
             var rows = new List<DataGridViewRow>();
             foreach (var group in _view.Items.Where(i => (ShowAll || (ShowPending ? IsPending(i) : i.Required)) && Listed(i) && Found(i)).GroupBy(i => i.Group))
@@ -673,12 +838,15 @@ namespace BIMinFormation.Revit.UI
 
             _empty.Visible = _rows.Count == 0;
             _empty.ForeColor = ShowPending && _search.Text.Trim().Length == 0 && _view.Items.Any(i => i.Required) ? UiKit.Done : ForeColor;
-            _empty.Text = ShowPending && _search.Text.Trim().Length == 0 && _view.Items.Any(i => i.Required)
+            _empty.Text = none
+                ? _extra ?? Tr.T("Escolha um item na lista.")
+                : ShowPending && _search.Text.Trim().Length == 0 && _view.Items.Any(i => i.Required)
                 ? Tr.T("Nada pendente no ") + entity + Tr.T(": tudo o que os .ids exigem está atendido.")
                 : _search.Text.Trim().Length > 0
-                ? Tr.T("Nenhum campo com \"") + _search.Text.Trim() + "\"" + (ShowAll ? "." : Tr.T(" entre os exigidos. Escolha Todos para procurar em todos os campos do ") + entity + ".")
+                ? Tr.T("Nenhum campo com \"") + _search.Text.Trim() + "\"" + (ShowAll ? "." : (ShowPending ? Tr.T(" entre os pendentes. Escolha Todos para procurar em todos os campos do ") : Tr.T(" entre os exigidos. Escolha Todos para procurar em todos os campos do ")) + entity + ".")
                 : Tr.T("Nenhum campo exigido pelos .ids. Escolha Todos para ver os campos do ") + entity + ".";
-            _empty.Height = TextRenderer.MeasureText(_empty.Text, UiKit.Font).Height + UiKit.Px(16);
+            _empty.ForeColor = none ? UiKit.Muted : _empty.ForeColor;
+            FitEmpty();
             _grid.Visible = _rows.Count > 0;
             _grid.ResumeLayout();
             if (first > 0 && first < _grid.Rows.Count) _grid.FirstDisplayedScrollingRowIndex = first;
@@ -717,7 +885,7 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>
         /// The situation of the entity shown above the fields, with the legend of the lists (the Project window, which has no
-        /// list; plan, I.10 F2): "■ 2 pendente(s)", "■ ok" or "nada exigido".
+        /// list; plan, I.10 F2): "● 2 pendente(s)", "ok" or "nada exigido".
         /// </summary>
         internal void ShowSummaryLine(bool show)
         {
@@ -730,11 +898,26 @@ namespace BIMinFormation.Revit.UI
         /// <summary>The situation text above the fields (tests).</summary>
         internal string SummaryText => _summaryText.Text;
 
+        /// <summary>The pending count changed where the summary line shows (the Project tab, I.18 lot X5): for the tab title.</summary>
+        internal event Action<int>? PendingChanged;
+
         private void ShowSummary(int pending, bool required)
         {
             if (!_showSummary) return;
-            _summaryText.Text = pending > 0 ? "■ " + pending + Tr.T(" pendente(s)") : required ? "■ ok" : Tr.T("nada exigido");
+            // the mark of the lists (plan, I.25): the dot only for what is pending
+            _summaryText.Text = pending > 0 ? "● " + pending + Tr.T(" pendente(s)") : required ? "ok" : Tr.T("nada exigido");
             _summaryText.ForeColor = pending > 0 ? UiKit.Pending : required ? UiKit.Done : UiKit.Muted;
+            PendingChanged?.Invoke(required ? pending : -1); // -1: nothing required in the tab (the Project has no "em N")
+        }
+
+        /// <summary>The height of the sentence shown instead of the grid, for the width the label has now.</summary>
+        private void FitEmpty()
+        {
+            int width = Math.Max(UiKit.Px(40), _empty.ClientSize.Width - _empty.Padding.Horizontal);
+            int height = string.IsNullOrEmpty(_empty.Text) ? 0
+                : TextRenderer.MeasureText(_empty.Text, _empty.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height;
+            int needed = height + _empty.Padding.Vertical + UiKit.Px(4);
+            if (_empty.Height != needed) _empty.Height = needed;
         }
 
         /// <summary>The title of a group of lines (the attributes, a property set, the quantities).</summary>
@@ -763,7 +946,7 @@ namespace BIMinFormation.Revit.UI
             return In(item.Ifc) || In(item.Group) || In(item.Source) || In(Typed(item));
         }
 
-        private static string Lines(string? text) => (text ?? "").Replace("\r\n", "\n");
+        private static string Lines(string? text) => FieldService.Lines(text);
 
         /// <summary>The text of a line: what was typed, or what the window shows first.</summary>
         private string Typed(FieldItem item) => _typed.TryGetValue(item, out string? text) ? text : item.Initial;
@@ -798,10 +981,13 @@ namespace BIMinFormation.Revit.UI
                     DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton,
                     FlatStyle = FlatStyle.Flat,
                 };
+                // a yes/no shows Sim/Não and keeps writing true/false (plan, I.25 A2 item 6)
+                bool logical = IsLogical(item);
                 list.Items.Add("");
-                foreach (string choice in choices) list.Items.Add(choice);
-                if (initial.Length > 0 && !list.Items.Contains(initial)) list.Items.Add(initial); // a value outside the list stays visible
-                list.Value = initial;
+                foreach (string choice in choices) list.Items.Add(logical ? Shown(choice) : choice);
+                string shown = logical ? Shown(initial) : initial;
+                if (shown.Length > 0 && !list.Items.Contains(shown)) list.Items.Add(shown); // a value outside the list stays visible
+                list.Value = shown;
                 value = list;
             }
             else
@@ -809,8 +995,15 @@ namespace BIMinFormation.Revit.UI
                 value = new DataGridViewTextBoxCell { Value = initial.Replace("\r\n", "\n").Replace("\n", "\r\n") };
             }
 
-            var name = new DataGridViewTextBoxCell { Value = Repeats(item) ? item.Ifc : item.Ifc + "\n" + item.Source };
-            if (item.Source.Length > 0) name.ToolTipText = item.Source;
+            // what the .ids expect (plan, I.16 V3): the unit beside the name ("Width (m)"); the source in Revit and the range
+            // in the tooltip of the name (plan, I.25 A2 item 6), the rest in the tooltip of the value
+            var hint = item.ReadOnly == null ? Hint(item) : null;
+            string nameText = item.Ifc + (hint?.Unit != null ? " (" + hint.Unit + ")" : "");
+            var name = new DataGridViewTextBoxCell { Value = nameText };
+            var nameTips = new List<string>();
+            if (!Repeats(item) && item.Source.Length > 0) nameTips.Add(item.Source);
+            if (hint?.Short != null) nameTips.Add(hint.Short);
+            name.ToolTipText = string.Join(Environment.NewLine, nameTips);
             row.Cells.Add(name);
             row.Cells.Add(value);
             row.Cells.Add(new DataGridViewTextBoxCell());
@@ -829,8 +1022,61 @@ namespace BIMinFormation.Revit.UI
                 value.ToolTipText = item.ReadOnly ?? Tr.T("Vinculado: o valor virá do parâmetro escolhido.");
             }
 
+            if (hint != null && hint.Lines.Count > 0)
+            {
+                var tips = new List<string>(hint.Lines);
+                // the value in SI as the project shows it (the user may work in mm, cm, degrees…)
+                string shown = Typed(item);
+                if (hint.Unit != null && shown.Length > 0 && item.Cell?.Spec is { } spec
+                    && Adapter.RevitSpecs.InProject(_document, spec, shown) is { } inProject)
+                {
+                    tips.Add(Tr.T("Na unidade do projeto: ") + inProject);
+                }
+
+                string? instructions = item.Cell?.Requirement.Facets.Select(f => f.Instructions).FirstOrDefault(i => !string.IsNullOrWhiteSpace(i));
+                if (instructions != null) tips.Add(Tr.T("Instrução do .ids: ") + instructions);
+                value.ToolTipText = (value.ToolTipText.Length > 0 ? value.ToolTipText + Environment.NewLine : "") + string.Join(Environment.NewLine, tips);
+            }
+
             _rows[item] = row;
             return row;
+        }
+
+        /// <summary>
+        /// What the line expects (plan, I.16 V3): unit, range, size and pattern of the .ids. The SI unit only where the window
+        /// takes the value in SI (a requirement, a length override in metres); a Revit parameter written as is takes the
+        /// project units.
+        /// </summary>
+        private static ValueHint? Hint(FieldItem item)
+        {
+            if (item.Cell != null)
+            {
+                return ValueHint.For(item.Cell.DataType ?? item.DataType, item.Cell.Requirement.Values, item.Cell.Positive);
+            }
+
+            return item.DataType == null ? null : ValueHint.For(item.DataType, null, si: item.Spec == "length");
+        }
+
+        /// <summary>
+        /// The typed text as the window keeps it (plan, I.16 V3, as the Fill In Parameters did until the 0.9.5): a value with
+        /// its unit in SI ("200 mm" → 0.2), a decimal comma as a point. Only where the value is in SI (<see cref="Hint"/>);
+        /// <paramref name="note"/> says the conversion or why the unit was not understood.
+        /// </summary>
+        private static string ToSi(FieldItem item, string text, out string? note)
+        {
+            note = null;
+            string? dataType = item.Cell?.DataType ?? item.DataType;
+            bool si = item.Cell != null || item.Spec == "length";
+            if (!si || IfcDataTypes.Classify(dataType) != IfcValueKind.Real || text.Trim().Length == 0) return text;
+            string? converted = UnitInput.ToSi(text, dataType, out string? problem);
+            if (converted != null)
+            {
+                note = text.Trim() + " = " + converted + " " + UnitInput.SiUnit(dataType) + Tr.T(" (SI, como o .ids pede)");
+                return converted;
+            }
+
+            note = problem;
+            return text.Trim().Replace(',', '.');
         }
 
         /// <summary>Unlocks a value the exporter writes, after the warning: the line becomes editable.</summary>
@@ -869,6 +1115,18 @@ namespace BIMinFormation.Revit.UI
             else if (item.LinkedTo != null)
             {
                 detail = Tr.T("Vinculado a \"") + FieldService.LinkText(item.LinkedTo) + "\".\n" + detail;
+            }
+
+            // calculated by the exporter and nothing typed: the value cell says so in gray, the situation stays empty (plan,
+            // I.25 A2 item 6); the reason stays in the tooltip of the value
+            bool calculated = status == CellStatus.Automatic && Typed(item).Length == 0 && !_links.ContainsKey(item.Key);
+            if (calculated) _calculated.Add(item);
+            else _calculated.Remove(item);
+            if (calculated)
+            {
+                var value = row.Cells[ValueColumn];
+                if (detail != null && !value.ToolTipText.Contains(detail)) value.ToolTipText = detail + (value.ToolTipText.Length > 0 ? Environment.NewLine + value.ToolTipText : "");
+                text = "";
             }
 
             var cell = row.Cells[SituationColumn];
@@ -1202,7 +1460,7 @@ namespace BIMinFormation.Revit.UI
                 {
                     Key = line.Field.Key,
                     Field = line.Field.Group + " · " + line.Field.Ifc,
-                    Value = line.Field.Value,
+                    Value = line.Field.Logical ? Shown(line.Field.Value) : line.Field.Value,
                     Where = line.Outcome == PasteOutcome.Pasted ? Tr.T("colado") : line.Outcome == PasteOutcome.Same ? Tr.T("igual")
                         : later ? Tr.T("depois da identidade/classificação") : Tr.T("pulado"),
                     Reason = later ? Tr.T("conferido depois de colar a identidade ou a classificação (agora: ") + line.Reason + ")" : line.Reason ?? "",
@@ -1308,7 +1566,7 @@ namespace BIMinFormation.Revit.UI
                 {
                     Key = field.Key,
                     Field = field.Group + " · " + field.Ifc,
-                    Value = field.Value,
+                    Value = field.Logical ? Shown(field.Value) : field.Value,
                     Where = Tr.T("em ") + pasted + Tr.T(" de ") + members.Count + (same > 0 ? " (" + same + Tr.T(" igual(is)") + ")" : "")
                             + (later > 0 ? Tr.T(", mais ") + later + Tr.T(" depois da identidade/classificação") : ""),
                     Reason = string.Join("; ", lines.Where(l => l.Outcome == PasteOutcome.Skipped).GroupBy(l => l.Reason)

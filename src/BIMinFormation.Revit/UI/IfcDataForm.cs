@@ -32,6 +32,7 @@ namespace BIMinFormation.Revit.UI
         private string _parametersFile;
         private readonly TabControl _tabs = new HiddenTabs { Dock = DockStyle.Fill };
         private readonly TabPage[] _pages;
+        private readonly string[] _baseTitles;
         private readonly DataPage?[] _built = new DataPage?[3];
 
         /// <summary>The Revit selection given when the window opened (groups expanded), for the list of the Elements.</summary>
@@ -49,6 +50,13 @@ namespace BIMinFormation.Revit.UI
         internal ProjectPage? Project => _built[(int)DataTab.Project] as ProjectPage;
         internal SpatialPage? Spatial => _built[(int)DataTab.Spatial] as SpatialPage;
         internal ElementsPage? Elements => _built[(int)DataTab.Elements] as ElementsPage;
+
+        /// <summary>
+        /// Width of the list on the left of the Spatial Elements and Elements tabs (plan, I.16 V1): the same in both, the
+        /// last one dragged, remembered with the window size.
+        /// </summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal int ListWidth { get; set; }
 
         /// <summary>The tab in front.</summary>
         internal DataTab Tab => (DataTab)Math.Max(0, _tabs.SelectedIndex);
@@ -70,12 +78,16 @@ namespace BIMinFormation.Revit.UI
                     Math.Max(MinimumSize.Height, Math.Min(settings.DataHeight, area.Height)));
             }
 
+            ListWidth = settings.DataListWidth > 0 ? settings.DataListWidth : UiKit.Px(340);
+
+            // short titles, the IFC name in the tooltip (plan, I.25 A2 item 8)
             _pages = new[]
             {
-                new TabPage(Tr.T("Projeto (IfcProject)")),
-                new TabPage(Tr.T("Elementos Espaciais (IfcSpatialElement)")),
-                new TabPage(Tr.T("Elementos (IfcElement)")),
+                new TabPage(Tr.T("Projeto")) { ToolTipText = "IfcProject" },
+                new TabPage(Tr.T("Espaciais")) { ToolTipText = "IfcSpatialElement" },
+                new TabPage(Tr.T("Elementos")) { ToolTipText = "IfcElement" },
             };
+            _baseTitles = _pages.Select(p => p.Text).ToArray();
             foreach (var page in _pages)
             {
                 page.Controls.Add(Reading());
@@ -91,7 +103,7 @@ namespace BIMinFormation.Revit.UI
             };
             Controls.Add(_tabs);
             // a strip of its own above the pages: the tab chosen stands out (plan, I.15 U5)
-            Controls.Add(UiKit.TabStrip(_tabs, _pages.Select(p => p.Text).ToArray()));
+            Controls.Add(UiKit.TabStrip(_tabs));
             KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Escape && CancelButton == null) Close();
@@ -120,6 +132,9 @@ namespace BIMinFormation.Revit.UI
                 _selectionDelay.Stop();
                 if (_revitSelection is { } ids) Run(Tr.T("seguir a seleção do Revit"), () => Follow(ids));
             };
+            // a size remembered from a bigger screen, or CenterParent off screen (Revit minimized or on another monitor),
+            // can leave the window (and its buttons) partly hidden (plan, I.18 lot X3, R5-06)
+            Shown += (s, e) => UiKit.FitToScreen(this);
 
             Open(tab);
         }
@@ -144,6 +159,7 @@ namespace BIMinFormation.Revit.UI
                 var size = WindowState == FormWindowState.Normal ? Size : RestoreBounds.Size;
                 settings.DataWidth = size.Width;
                 settings.DataHeight = size.Height;
+                settings.DataListWidth = ListWidth;
                 settings.Save();
             }
             catch (Exception ex)
@@ -207,6 +223,18 @@ namespace BIMinFormation.Revit.UI
             return page;
         }
 
+        /// <summary>
+        /// The tab's title gets its pending count, so the three totals show without switching tabs (plan, I.18 lot X5):
+        /// "Elementos (IfcElement) · 31"; <paramref name="pending"/> <c>null</c> or 0 = the title alone. A tab not built yet
+        /// (never opened) keeps its plain title until it opens.
+        /// </summary>
+        internal void UpdateTabTitle(DataPage page, int? pending)
+        {
+            int index = Array.IndexOf(_built, page);
+            if (index < 0) return;
+            _pages[index].Text = pending is { } n && n > 0 ? _baseTitles[index] + " · " + n : _baseTitles[index];
+        }
+
         /// <summary>What is selected in Revit now, groups expanded.</summary>
         private ICollection<ElementId> CurrentSelection()
         {
@@ -232,10 +260,15 @@ namespace BIMinFormation.Revit.UI
             }
 
             Front(tab);
-            if (selection != null && selection.Count > 0)
+            if (selection != null)
             {
                 var ids = new HashSet<long>(selection.Select(i => i.IdValue()));
-                Run(Tr.T("seguir a seleção do Revit"), () => _built[(int)tab]!.FollowRevit(ids));
+                Run(Tr.T("seguir a seleção do Revit"), () =>
+                {
+                    // the list cut to the selection follows it (plan, I.24), before the tab chooses
+                    bool held = Elements?.FollowCut(ids) == true; // typed and not applied: the notice stays
+                    if (ids.Count > 0 && !(held && tab == DataTab.Elements)) _built[(int)tab]!.FollowRevit(ids);
+                });
             }
         }
 
@@ -248,11 +281,21 @@ namespace BIMinFormation.Revit.UI
         {
             if (IsDisposed) return;
             var expanded = ElementService.ExpandGroups(Document, ids.Select(i => i.ToElementId()).ToList());
+            // "Só os selecionados no Revit" checked: the list of the Elements follows the selection, always (plan, I.24);
+            // nothing or no element of the list selected (Esc, a room, a level) leaves it empty
+            bool held = Elements?.FollowCut(new HashSet<long>(expanded.Select(i => i.IdValue()))) == true;
             bool element = expanded.Any(id => ElementService.IsListElement(Document, id));
             // some level or space (a room with its tag goes to the Spatial Elements; I.13 R2-08)
             bool spatial = !element && expanded.Any(id => Document.GetElement(id) is Level or SpatialElement);
             var tab = element ? DataTab.Elements : spatial ? DataTab.Spatial : Tab;
             if (tab == DataTab.Project) return;
+            // typed and not applied in the list cut to the selection: its notice ("Acompanhar") stays, nothing is chosen
+            if (held && tab == DataTab.Elements)
+            {
+                Front(tab);
+                return;
+            }
+
             // the members of the groups: the Spatial Elements do not expand them (a group with a room)
             Open(tab).FollowRevit(new HashSet<long>(expanded.Select(i => i.IdValue())));
         }
@@ -291,9 +334,9 @@ namespace BIMinFormation.Revit.UI
 
             // the language may have changed
             Text = Tr.T("BIMinFormation — Dados");
-            _pages[(int)DataTab.Project].Text = Tr.T("Projeto (IfcProject)");
-            _pages[(int)DataTab.Spatial].Text = Tr.T("Elementos Espaciais (IfcSpatialElement)");
-            _pages[(int)DataTab.Elements].Text = Tr.T("Elementos (IfcElement)");
+            _baseTitles[(int)DataTab.Project] = _pages[(int)DataTab.Project].Text = Tr.T("Projeto");
+            _baseTitles[(int)DataTab.Spatial] = _pages[(int)DataTab.Spatial].Text = Tr.T("Espaciais");
+            _baseTitles[(int)DataTab.Elements] = _pages[(int)DataTab.Elements].Text = Tr.T("Elementos");
             Run(Tr.T("abrir a aba"), () =>
             {
                 var page = Open(tab);
@@ -454,11 +497,20 @@ namespace BIMinFormation.Revit.UI
         /// <summary>Elements selected in the view: followed after a moment (plan, I.10 F1, item 4).</summary>
         protected override void SelectInGrid(ISet<long> ids)
         {
-            if (ids.Count == 0) return; // Esc in Revit does not clear the window
+            SelectionCount(ids); // at once, also when the selection was cleared
+            // Esc in Revit does not clear the window, except the list cut to the selection, which follows it (plan, I.24)
+            if (ids.Count == 0 && Elements?.Cutting != true) return;
             _revitSelection = ids;
             _selectionDelay.Stop();
             _selectionDelay.Start();
         }
+
+        protected override void SelectionSent(ICollection<ElementId> ids) =>
+            SelectionCount(new HashSet<long>(ids.Select(i => i.IdValue())));
+
+        /// <summary>The count of "only the selected in Revit" follows every selection, the window's own too.</summary>
+        private void SelectionCount(ISet<long> ids) =>
+            (_built[(int)DataTab.Elements] as ElementsPage)?.UpdateRevitSelection(ids.Select(i => i.ToElementId()).ToList());
 
         protected override void OnBusy(bool busy)
         {

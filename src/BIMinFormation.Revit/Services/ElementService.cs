@@ -25,6 +25,12 @@ namespace BIMinFormation.Revit.Services
 
         /// <summary>"Family: Type" of the element type; <c>null</c> = no type.</summary>
         public string? TypeText { get; set; }
+
+        /// <summary>The Mark of the element (Revit), for the node of the list (plan, I.25 A2 item 2); <c>null</c> = none.</summary>
+        public string? Mark { get; set; }
+
+        /// <summary>The node of the list: the id and the mark, without repeating the type (plan, I.25 A2 item 2).</summary>
+        public string NodeText => Element.Id.IdValue() + (string.IsNullOrWhiteSpace(Mark) ? "" : " · " + Mark);
     }
 
     /// <summary>
@@ -75,6 +81,7 @@ namespace BIMinFormation.Revit.Services
                 PredefinedType = state?.PredefinedType,
                 Text = element.Name + (typeName != null && typeName != element.Name ? " · " + typeName : "") + " [" + element.Id.IdValue() + "]",
                 TypeId = type is ElementType ? type.Id.IdValue() : -1,
+                Mark = element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString(),
                 TypeText = type is ElementType elementType
                     ? (string.IsNullOrEmpty(elementType.FamilyName) ? elementType.Name : elementType.FamilyName + ": " + elementType.Name)
                     : null,
@@ -151,6 +158,19 @@ namespace BIMinFormation.Revit.Services
                 IfcGuid.For(element));
             AddIdentities(view, document, context, element, entity);
             return view;
+        }
+
+        /// <summary>
+        /// The fields of the IFC type object of a Revit type (<c>IfcDoorType</c>…, plan I.17 lot T3): the attributes and standard
+        /// sets of the type entity in the schema, what the .ids ask of it and the paths of the exporter, written on the type
+        /// itself, so every element of the type follows. <c>null</c> when the type has no type object in this model.
+        /// </summary>
+        public static FieldView? TypeView(Document document, PluginContext context, ElementType type)
+        {
+            var row = FillService.BuildTypeRow(document, context, type);
+            if (row?.State == null) return null;
+            string entity = context.SchemaCatalog.Entity(row.State.Entity)?.Name ?? row.State.Entity;
+            return FieldService.Build(document, context, type, entity, row.State.PredefinedType, row, row.State.GlobalId);
         }
 
         /// <summary>
@@ -397,21 +417,73 @@ namespace BIMinFormation.Revit.Services
         }
 
         /// <summary>
-        /// The identities chosen for several elements (the property that decides an identity specification), in one
-        /// transaction (I.14 P5: the paste in N elements made one classification per element).
+        /// The identities chosen (the property that decides an identity specification), for one or several elements. Several
+        /// on one element (Tipo_Abertura and Material_Folha of a door, report R6-03) are written in rounds: the k-th of each
+        /// element in one classification, read after the round before, so a paste in N elements stays one transaction (I.14
+        /// P5). The caller groups the rounds into one undo step. Identities of one element that ask for different entities
+        /// or predefined types are all refused.
         /// </summary>
         public static ApplySummary ClassifyIdentities(Document document, PluginContext context,
             IReadOnlyList<(Element Element, string? Predefined, Specification Identity)> items, string parametersFile)
         {
-            var rows = new List<ClassificationRow>();
-            foreach (var item in items.GroupBy(i => i.Element.Id.IdValue()).Select(g => g.Last()))
+            var summary = new ApplySummary();
+            var queues = new List<List<(Element Element, string? Predefined, Specification Identity)>>();
+            foreach (var group in items.GroupBy(i => i.Element.Id.IdValue()))
             {
-                var row = ClassificationService.Row(document, context, item.Element);
-                Choose(context, row, null, item.Predefined, item.Identity, new Dictionary<string, string>());
-                if (row.Effective(context.Schema) != null) rows.Add(row);
+                var list = group.ToList();
+                if (Conflict(context, list.Select(i => i.Identity).ToList()) is { } pair)
+                {
+                    var element = list[0].Element;
+                    summary.Failures.Add(element.Name + " [" + element.Id.IdValue() + "]: " + Tr.T("as fichas «") + pair.First.Name + Tr.T("» e «")
+                                         + pair.Second.Name + Tr.T("» pedem classificações diferentes (entidade ou tipo predefinido); escolha uma."));
+                    continue;
+                }
+
+                queues.Add(list);
             }
 
-            return rows.Count == 0 ? new ApplySummary() : ClassificationService.Apply(document, context, rows, parametersFile);
+            for (int round = 0; queues.Any(q => q.Count > round); round++)
+            {
+                var rows = new List<ClassificationRow>();
+                foreach (var item in queues.Where(q => q.Count > round).Select(q => q[round]))
+                {
+                    var row = ClassificationService.Row(document, context, item.Element);
+                    // after the first round, the predefined type is the one that round wrote
+                    Choose(context, row, null, round == 0 ? item.Predefined : row.CurrentPredefined ?? item.Predefined, item.Identity,
+                        new Dictionary<string, string>());
+                    if (row.Effective(context.Schema) != null) rows.Add(row);
+                }
+
+                if (rows.Count == 0) continue;
+                var applied = ClassificationService.Apply(document, context, rows, parametersFile);
+                summary.Applied += applied.Applied;
+                summary.Unchanged += applied.Unchanged;
+                summary.Failures.AddRange(applied.Failures);
+                summary.Notes.AddRange(applied.Notes);
+            }
+
+            return summary;
+        }
+
+        /// <summary>The first two identities that ask for different entities or predefined types; <c>null</c> = they agree.</summary>
+        private static (Specification First, Specification Second)? Conflict(PluginContext context, IReadOnlyList<Specification> identities)
+        {
+            var actions = identities.Select(s => (Spec: s, Action: ClassificationAction.For(s, context.Schema))).ToList();
+            static bool Differ(string? a, string? b) => a != null && b != null && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            for (int i = 0; i < actions.Count; i++)
+            {
+                for (int j = i + 1; j < actions.Count; j++)
+                {
+                    if (Differ(actions[i].Action.Entity, actions[j].Action.Entity)
+                        || Differ(actions[i].Action.PredefinedType, actions[j].Action.PredefinedType)
+                        || Differ(actions[i].Action.ObjectType, actions[j].Action.ObjectType))
+                    {
+                        return (actions[i].Spec, actions[j].Spec);
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>What the row writes: the entity and predefined type, the identity and the codes that differ from the element.</summary>

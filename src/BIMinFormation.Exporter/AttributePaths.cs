@@ -57,12 +57,51 @@ namespace BIMinFormation.Exporter
         /// <summary>Revit spec of a parameter to create that is not text (e.g. <c>length</c>); <c>null</c> = text.</summary>
         public string? Spec { get; }
 
+        /// <summary>
+        /// Override: the exporter reads the parameters on the Revit type of the element (option <c>on=type</c>; e.g.
+        /// <c>WINDOW_PARTITIONING_TYPE</c>), so the window reads and writes them there (the value holds for every element of
+        /// the type, plan I.16 V2).
+        /// </summary>
+        public bool OnType { get; }
+
+        /// <summary>
+        /// None: the exporter writes the value only on this IFC type object (option <c>typeobject=</c>, e.g. <c>IfcDoorType</c>),
+        /// not on the occurrence the .ids check (plan, I.16 V2); <c>null</c> = not written at all.
+        /// </summary>
+        public string? TypeObject { get; }
+
+        /// <summary>
+        /// Override on a family type: the exporter reads the parameter on the "original symbol" of each instance
+        /// (<c>ExporterIFCUtils.GetOriginalSymbol</c>, option <c>read=original</c>), which in Revit 2027 is a hidden copy of
+        /// the type; the plugin reads the value there and writes it on both (plan, I.18.2).
+        /// </summary>
+        public bool ReadsOriginal { get; }
+
+        /// <summary>
+        /// Exporter: what the exporter writes the value from (option <c>from=</c>, underscores for spaces, e.g.
+        /// <c>from=dimensões_do_tipo</c>); <c>null</c> = not said (plan, I.19 Z2).
+        /// </summary>
+        public string? From { get; }
+
+        /// <summary>
+        /// None: why the exporter does not write a value the user can set (option <c>cause=</c>, underscores for spaces):
+        /// <c>null</c> (the code passes a fixed null), <c>schema</c> (written only in another schema) or <c>fixed:text</c>
+        /// (always that text); <c>null</c> = measured without a known cause (plan, I.19 Z2).
+        /// </summary>
+        public string? Cause { get; }
+
         public int FirstYear { get; }
         public int LastYear { get; }
 
         internal AttributePath(string entity, string attribute, AttributePathKind kind, IReadOnlyList<string> parameters, int firstYear,
-            int lastYear, string? fallback, IReadOnlyCollection<string>? schemas, string? spec)
+            int lastYear, string? fallback, IReadOnlyCollection<string>? schemas, string? spec, bool onType = false, string? typeObject = null,
+            bool readsOriginal = false, string? from = null, string? cause = null)
         {
+            ReadsOriginal = readsOriginal;
+            From = from;
+            Cause = cause;
+            OnType = onType;
+            TypeObject = typeObject;
             Entity = entity;
             Attribute = attribute;
             Kind = kind;
@@ -171,7 +210,8 @@ namespace BIMinFormation.Exporter
                 string[] years = f[4].Split('-');
                 int first = int.Parse(years[0]);
                 int last = years.Length > 1 ? int.Parse(years[1]) : first;
-                string? fallback = null, spec = null;
+                string? fallback = null, spec = null, typeObject = null, from = null, cause = null;
+                bool onType = false, readsOriginal = false;
                 IReadOnlyCollection<string>? schemas = null;
                 foreach (string option in f.Skip(5))
                 {
@@ -183,12 +223,21 @@ namespace BIMinFormation.Exporter
                         case "fallback": fallback = value; break;
                         case "schemas": schemas = value.Split(','); break;
                         case "spec": spec = value; break;
+                        case "on" when value == "type": onType = true; break;
+                        case "typeobject": typeObject = value; break;
+                        case "read" when value == "original": readsOriginal = true; break;
+                        case "from" when kind == AttributePathKind.Exporter: from = value.Replace('_', ' '); break;
+                        case "cause" when kind == AttributePathKind.None
+                                          && (value is "null" or "schema" || value.StartsWith("fixed:", StringComparison.Ordinal)):
+                            cause = value.Replace('_', ' ');
+                            break;
                         default: throw new FormatException("attribute-paths.txt, line " + number + ": unknown option '" + key + "'");
                     }
                 }
 
                 var parameters = f[3] == "-" ? new string[0] : f[3].Split(',');
-                paths.Add(new AttributePath(f[0], f[1], kind, parameters, first, last, fallback, schemas, spec));
+                paths.Add(new AttributePath(f[0], f[1], kind, parameters, first, last, fallback, schemas, spec, onType, typeObject, readsOriginal,
+                    from, cause));
             }
 
             return paths;

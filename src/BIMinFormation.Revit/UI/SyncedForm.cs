@@ -237,6 +237,11 @@ namespace BIMinFormation.Revit.UI
         /// <summary>Selects in the grid the elements selected in Revit.</summary>
         protected abstract void SelectInGrid(ISet<long> ids);
 
+        /// <summary>The window selected these in Revit (inside the queue): the view sends no event for it.</summary>
+        protected virtual void SelectionSent(ICollection<ElementId> ids)
+        {
+        }
+
         public void RequestRebuild()
         {
             if (_closing)
@@ -358,6 +363,8 @@ namespace BIMinFormation.Revit.UI
                 {
                     _sendingSelection = false;
                 }
+
+                SelectionSent(ids);
             });
         }
 

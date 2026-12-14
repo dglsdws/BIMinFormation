@@ -35,11 +35,14 @@ namespace BIMinFormation.Revit.Adapter
             string specName = specOverride ?? dataType.RevitSpec
                 ?? throw new InvalidOperationException(Tr.T("Sem especificação do Revit para ") + dataType.IdsDataType);
             var spec = RevitSpecs.Resolve(specName) ?? throw new InvalidOperationException(Tr.T("Especificação desconhecida: ") + specName);
-            return new ParameterRequest(
-                name ?? propertySet + "." + property + (isType ? "[Type]" : ""),
-                spec,
-                ParameterGuid.For(propertySet, property, dataType.PropertyType!, isType),
-                isType);
+            string parameterName = name ?? propertySet + "." + property + (isType ? "[Type]" : "");
+            // one name, one GUID (plan I.22): Revit refuses a second definition of a name, and a standard property that the
+            // view of one schema leaves out (user set read by the same name) is the standard parameter in the other schema
+            var installed = InstalledParameters.Current.Request(parameterName);
+            Guid guid = installed != null && installed.Spec == spec && installed.IsType == isType
+                ? installed.Guid
+                : ParameterGuid.For(propertySet, property, dataType.PropertyType!, isType);
+            return new ParameterRequest(parameterName, spec, guid, isType);
         }
     }
 
@@ -78,8 +81,17 @@ namespace BIMinFormation.Revit.Adapter
             DefinitionFile? file = null;
             try
             {
+                // the project already has the name under another GUID (created before I.22, or by someone else): use it
+                var bound = Bound(request);
+                if (bound != null)
+                {
+                    Bind(bound.Value.Definition, bound.Value.Guid, request, categories);
+                    return;
+                }
+
                 file = Open();
-                Bind(Definition(file, request), request, categories);
+                var definition = Definition(file, request);
+                Bind(definition, definition.GUID, request, categories);
             }
             finally
             {
@@ -88,7 +100,29 @@ namespace BIMinFormation.Revit.Adapter
             }
         }
 
-        private void Bind(ExternalDefinition definition, ParameterRequest request, IEnumerable<Category> categories)
+        /// <summary>The shared parameter of the project with the name of the request, the requested GUID first.</summary>
+        private (Definition Definition, Guid Guid)? Bound(ParameterRequest request)
+        {
+            (Definition Definition, Guid Guid)? other = null;
+            bool otherSpec = false;
+            for (var iterator = _document.ParameterBindings.ForwardIterator(); iterator.MoveNext();)
+            {
+                if (iterator.Key is not InternalDefinition definition || definition.Name != request.Name
+                    || _document.GetElement(definition.Id) is not SharedParameterElement shared) continue;
+                if (shared.GuidValue == request.Guid) return (definition, shared.GuidValue);
+                if (definition.GetDataType() == request.Spec && iterator.Current is TypeBinding == request.IsType)
+                    other = (definition, shared.GuidValue);
+                else otherSpec = true;
+            }
+
+            if (other == null && otherSpec) throw Clash(request.Name);
+            return other;
+        }
+
+        private static InvalidOperationException Clash(string name) =>
+            new InvalidOperationException(Tr.T("Parâmetro '") + name + Tr.T("' já existe com outro tipo de dado: apague ou renomeie o existente"));
+
+        private void Bind(Definition definition, Guid guid, ParameterRequest request, IEnumerable<Category> categories)
         {
             var map = _document.ParameterBindings;
             var existing = map.get_Item(definition) as ElementBinding;
@@ -113,7 +147,7 @@ namespace BIMinFormation.Revit.Adapter
 
             if (!changed)
             {
-                AllowVaryBetweenGroups(definition, request);
+                AllowVaryBetweenGroups(guid, request);
                 return;
             }
 
@@ -128,14 +162,14 @@ namespace BIMinFormation.Revit.Adapter
             {
                 // ReInsert can erase the values already written: in the Snowdon Towers sample (workshared, 32 categories) the
                 // codes of every category but walls vanished, with either definition; kept here and written back
-                var kept = Values(existing, definition.GUID, request.IsType);
+                var kept = Values(existing, guid, request.IsType);
                 map.ReInsert(definition, binding, GroupTypeId.Ifc);
-                AllowVaryBetweenGroups(definition, request);
-                Restore(kept, definition.GUID, request.Name);
+                AllowVaryBetweenGroups(guid, request);
+                Restore(kept, guid, request.Name);
                 return;
             }
 
-            AllowVaryBetweenGroups(definition, request);
+            AllowVaryBetweenGroups(guid, request);
         }
 
         /// <summary>The values of the parameter in the elements (or types) of the categories bound so far.</summary>
@@ -270,10 +304,10 @@ namespace BIMinFormation.Revit.Adapter
         /// get their own value, and a group copy does not take the value of another. Without it the parameter is read-only
         /// in grouped elements and the value is the same in every copy of the group.
         /// </summary>
-        private void AllowVaryBetweenGroups(ExternalDefinition definition, ParameterRequest request)
+        private void AllowVaryBetweenGroups(Guid guid, ParameterRequest request)
         {
             if (request.IsType) return;
-            var internalDefinition = SharedParameterElement.Lookup(_document, definition.GUID)?.GetDefinition();
+            var internalDefinition = SharedParameterElement.Lookup(_document, guid)?.GetDefinition();
             if (internalDefinition == null || internalDefinition.VariesAcrossGroups) return;
             try
             {
@@ -314,6 +348,10 @@ namespace BIMinFormation.Revit.Adapter
                     }
                 }
             }
+
+            // the file already has the name (one file for all projects): the same parameter, or a clash
+            var named = file.Groups.SelectMany(g => g.Definitions.OfType<ExternalDefinition>()).FirstOrDefault(d => d.Name == request.Name);
+            if (named != null) return named.GetDataType() == request.Spec ? named : throw Clash(request.Name);
 
             var options = new ExternalDefinitionCreationOptions(request.Name, request.Spec)
             {

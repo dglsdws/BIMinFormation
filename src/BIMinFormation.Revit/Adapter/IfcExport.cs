@@ -13,8 +13,15 @@ namespace BIMinFormation.Revit.Adapter
     /// </summary>
     public static class IfcExport
     {
+        /// <param name="parameterTemplate">
+        /// 2027: the parameter template the Export button saves in the configuration (<c>Revit2027Export.SaveParameterTemplate</c>),
+        /// passed in the <c>PropertyMapping</c> option (revit-ifc Release_27.x.x, <c>PropertySetOptions</c>): the exporter
+        /// then reads the sets and quantities, and the sets left out by "only what the IDS asks", from it. Without it the IFC
+        /// check took the session template and wrote every common set (12/12/2026: the roof slabs got Pset_SlabCommon in the
+        /// check IFC and nothing in the exported one).
+        /// </param>
         public static string Export(Document document, string folder, string name, IFCVersion version,
-            string? propertySetsFile, bool baseQuantities = true)
+            string? propertySetsFile, bool baseQuantities = true, string? parameterTemplate = null)
         {
             Directory.CreateDirectory(folder);
             var options = new IFCExportOptions
@@ -26,11 +33,18 @@ namespace BIMinFormation.Revit.Adapter
             options.AddOption("ExportBaseQuantities", baseQuantities ? "true" : "false"); // 2027 without a named template reads it from here
             options.AddOption("ExportIFCCommonPropertySets", "true");
             options.AddOption("ExportInternalRevitPropertySets", "false");
+            // a roof (and a floor) as one entity, not an IfcRoof with one IfcSlab ROOF per slope (revit-ifc Release_27.x.x,
+            // RoofExporter.ExportRoofOrFloorAsContainer: createSubcomponents = !ExportHostAsSingleEntity). The slab parts took the
+            // slab specifications (IFCSLAB ROOF) in a ceramic tile roof (12/12/2026); the roof keeps its sets, quantities and
+            // material (Qto_RoofBaseQuantities is defined for IfcRoof, HostObjectExporter gives the material to the roof)
+            options.AddOption("ExportHostAsSingleEntity", "true");
             if (propertySetsFile != null)
             {
                 options.AddOption("ExportUserDefinedPsets", "true");
                 options.AddOption("ExportUserDefinedPsetsFileName", propertySetsFile);
             }
+
+            if (parameterTemplate != null) options.AddOption("PropertyMapping", parameterTemplate);
 
             return Export(document, folder, name, options, prepare: document =>
             {

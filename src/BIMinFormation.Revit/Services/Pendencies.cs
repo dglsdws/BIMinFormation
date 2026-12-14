@@ -12,9 +12,16 @@ namespace BIMinFormation.Revit.Services
     /// </summary>
     internal static class Pendencies
     {
+        /// <summary>
+        /// A situation that leaves the requirement unmet: pending, invalid, prohibited, or not exportable (this Revit does not
+        /// write it as the .ids asks, so the IFC fails whatever the model holds; it was counted as ok, user report of 11/12/2026).
+        /// One rule for the trees, the totals, the footer and the "Pendentes" filter.
+        /// </summary>
+        public static bool IsPending(CellStatus status) =>
+            status is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited or CellStatus.NotExportable;
+
         /// <summary>Requirements not met in a row (0 = every requirement met).</summary>
-        public static int Count(FillElementRow row) =>
-            row.Cells.Count(c => c.Evaluate().Status is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited);
+        public static int Count(FillElementRow row) => row.Cells.Count(c => IsPending(c.Evaluate().Status));
 
         /// <summary>
         /// Element id → requirements not met, for the elements some specification applies to (an element missing from the
@@ -29,6 +36,21 @@ namespace BIMinFormation.Revit.Services
                 long id = row.Id.IdValue();
                 if (row.Cells.Count == 0 || id == info) continue;
                 result[id] = Count(row);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Revit type id → requirements not met of its IFC type object (<c>IfcDoorType</c>…, plan I.17 lot T3 item 3), for the
+        /// types some specification applies to.
+        /// </summary>
+        public static Dictionary<long, int> OfTypes(Document document, PluginContext context)
+        {
+            var result = new Dictionary<long, int>();
+            foreach (var row in FillService.BuildTypeRows(document, context))
+            {
+                if (row.Cells.Count > 0) result[row.Id.IdValue()] = Count(row);
             }
 
             return result;

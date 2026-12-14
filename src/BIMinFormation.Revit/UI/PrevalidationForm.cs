@@ -26,7 +26,21 @@ namespace BIMinFormation.Revit.UI
 
         private readonly DataGridView _specs = UiKit.Grid();
         private readonly DataGridView _elements = UiKit.Grid();
-        private readonly Label _summary = new Label { Dock = DockStyle.Top, Height = UiKit.Px(22), ForeColor = UiKit.Muted };
+        /// <summary>
+        /// The top (plan, I.25 A3): "N de M fichas" and the specifications by their worst situation, in color; the whole
+        /// summary (checks, identity without specification, IFC check) in the tooltip.
+        /// </summary>
+        private readonly Label _count = new Label { AutoSize = true, Padding = UiKit.Px(0, 5, 12, 0) };
+        private readonly Label _failCount = new Label { AutoSize = true, Padding = UiKit.Px(0, 5, 8, 0) };
+        private readonly Label _checkCount = new Label { AutoSize = true, Padding = UiKit.Px(0, 5, 8, 0) };
+        private readonly Label _okCount = new Label { AutoSize = true, Padding = UiKit.Px(0, 5, 16, 0) };
+        private readonly ToolTip _tips = new ToolTip { AutoPopDelay = 20000 };
+        private readonly System.Windows.Forms.TextBox _search = UiKit.SearchBox(200);
+        private string _summary = "";
+
+        /// <summary>The window colors the active view ("Colorir a vista" of the footer).</summary>
+        private bool _coloring;
+        private readonly Button _colorButton;
         // element detail: every requirement, with scrolling (the list of a specification goes over 30 lines)
         private readonly RichTextBox _detail = new RichTextBox
         {
@@ -40,9 +54,7 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>Detail text (tests).</summary>
         internal string DetailText => _detail.Text;
-        private readonly CheckBox _onlyWithElements = new CheckBox { Text = Tr.T("Só fichas com elementos"), AutoSize = true, Checked = true };
-        private readonly CheckBox _colorView = new CheckBox { Text = Tr.T("Colorir a vista ativa"), AutoSize = true, Padding = UiKit.Px(16, 0, 0, 0) };
-        private static Label Legend(string text, Adapter.ViewColor color) => StatusStyle.LegendMark(text, color);
+        private readonly CheckBox _onlyWithElements = new CheckBox { Text = Tr.T("Só com elementos"), AutoSize = true, Checked = true, Margin = UiKit.Px(0, 4, 12, 0) };
         private readonly Adapter.ViewColors _colors = new Adapter.ViewColors();
 
         /// <summary>Colors applied by the window (tests).</summary>
@@ -63,7 +75,7 @@ namespace BIMinFormation.Revit.UI
 
         internal int SpecRowCount => _specs.Rows.Count;
         internal int ElementRowCount => _elements.Rows.Count;
-        internal string SummaryText => _summary.Text;
+        internal string SummaryText => _summary;
 
         public PrevalidationForm(UIApplication application, Document document, RevitQueue queue, PluginContext context, PrevalidationResult result)
             : base(application, document, queue, context)
@@ -74,35 +86,47 @@ namespace BIMinFormation.Revit.UI
             UiKit.Setup(this, Tr.T("BIMinFormation — Pré-validação — ") + Document.Title, new Size(1200, 680));
             StartPosition = FormStartPosition.CenterScreen;
 
-            _specs.Columns.Add(UiKit.TextColumn(Tr.T("FICHA"), 52, false));
-            _specs.Columns.Add(UiKit.TextColumn(Tr.T("APLICÁVEIS"), 12, false));
-            _specs.Columns.Add(UiKit.TextColumn(Tr.T("OK"), 12, false));
-            _specs.Columns.Add(UiKit.TextColumn(Tr.T("FALHAM"), 12, false));
-            _specs.Columns.Add(UiKit.TextColumn(Tr.T("A CONFERIR"), 12, false));
+            // three columns (plan, I.25 A3): the specification, how many elements, and the worst situation, with the numbers
+            // of each situation in its tooltip
+            _specs.Columns.Add(UiKit.TextColumn(Tr.T("Ficha"), 64, false));
+            _specs.Columns.Add(UiKit.TextColumn(Tr.T("Elementos"), 14, false));
+            _specs.Columns.Add(UiKit.TextColumn(Tr.T("Situação"), 22, false));
             _specs.MultiSelect = false;
-            _specs.Columns[2].ToolTipText = Tr.T("Passam, ou estão ok no modelo e só faltam as quantidades que o exportador calcula.");
-            _specs.Columns[4].ToolTipText = Tr.T("Só o IFC confirma: material, Pset padrão vazio, classificação, atributos que o exportador preenche.");
-            _elements.Columns.Add(UiKit.TextColumn(Tr.T("ELEMENTO"), 34, false));
-            _elements.Columns.Add(UiKit.TextColumn(Tr.T("SITUAÇÃO"), 12, false));
-            _elements.Columns.Add(UiKit.TextColumn(Tr.T("MOTIVO"), 54, false));
+            _specs.Columns[2].ToolTipText = Tr.T("A pior situação da ficha. A conferir: só o IFC confirma (material, Pset padrão vazio, classificação, atributos que o exportador preenche).");
+            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Elemento"), 46, false));
+            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Situação"), 12, false));
+            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Motivo"), 42, false));
 
-            var options = new FlowLayoutPanel { Dock = DockStyle.Top, Height = UiKit.Px(28), Padding = UiKit.Px(0, 2, 0, 0) };
-            options.Controls.Add(_onlyWithElements);
+            // tabs → filters and search → content → footer (plan, I.25)
+            var top = UiKit.FilterBar();
+            top.Controls.Add(_count);
+            top.Controls.Add(_failCount);
+            top.Controls.Add(_checkCount);
+            top.Controls.Add(_okCount);
+            top.Controls.Add(_onlyWithElements);
+            top.Controls.Add(_search);
+            _tips.SetToolTip(_search, Tr.T("Filtra as fichas pelo nome."));
+            var searchDelay = new System.Windows.Forms.Timer { Interval = 300 };
+            Disposed += (s, e) => { searchDelay.Dispose(); _tips.Dispose(); };
+            searchDelay.Tick += (s, e) => { searchDelay.Stop(); FillSpecs(); };
+            _search.TextChanged += (s, e) => { searchDelay.Stop(); searchDelay.Start(); };
             var pane = UiKit.Button(Tr.T("Painel"), (s, e) => Queue.Enqueue(Tr.T("painel de conformidade"), app =>
             {
                 bool shown = PaneController.Toggle(app);
                 _footer.Text = shown ? Tr.T("Painel de conformidade aberto ao lado da vista.") : Tr.T("Painel de conformidade fechado.");
             }), 80);
-            pane.Margin = UiKit.Px(16, 0, 0, 0);
-            new ToolTip().SetToolTip(pane, Tr.T("Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela)."));
-            options.Controls.Add(pane);
-            options.Controls.Add(_colorView);
-            options.Controls.Add(Legend(Tr.T("falha"), Adapter.ViewColor.Fail));
-            options.Controls.Add(Legend(Tr.T("a conferir"), Adapter.ViewColor.ToCheck));
-            options.Controls.Add(Legend("ok", Adapter.ViewColor.Ok));
-            var top = new Panel { Dock = DockStyle.Top, Height = UiKit.Px(54), Padding = UiKit.Px(8, 4, 8, 0) };
-            top.Controls.Add(options);
-            top.Controls.Add(_summary);
+            _tips.SetToolTip(pane, Tr.T("Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela)."));
+            _colorButton = UiKit.Button(Tr.T("Colorir a vista"), (s, e) =>
+            {
+                bool on = !_coloring;
+                Queue.Enqueue(on ? Tr.T("colorir a vista") : Tr.T("limpar as cores"), app =>
+                {
+                    _coloring = on && UpdateColors(app, true);
+                    if (!on) UpdateColors(app, false);
+                    ShowColoring();
+                });
+            }, 120);
+            _tips.SetToolTip(_colorButton, Tr.T("Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores saem ao fechar a janela."));
 
             // elements on top, detail below, with a draggable splitter
             var right = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Height = ClientSize.Height };
@@ -123,8 +147,8 @@ namespace BIMinFormation.Revit.UI
             // the window follows the model changes by itself; after an IFC check, this goes back to the model-only result
             _back = UiKit.Button(Tr.T("Voltar ao modelo"), (s, e) => RequestRebuild(), 130);
             _back.Visible = false;
-            var probe = UiKit.Button(Tr.T("Conferir no IFC"), (s, e) => RequestProbe(), 130);
-            new ToolTip().SetToolTip(probe, Tr.T("Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir ")
+            var probe = UiKit.PrimaryButton(Tr.T("Conferir no IFC"), (s, e) => RequestProbe(), 130);
+            _tips.SetToolTip(probe, Tr.T("Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir ")
                                             + Tr.T("vira passa ou falha. O modelo não muda. Em modelos grandes leva o tempo de uma exportação."));
             // outputs in a menu: pending items, BCF, report and specification table for the BEP
             var menu = new ContextMenuStrip();
@@ -137,16 +161,11 @@ namespace BIMinFormation.Revit.UI
             var close = UiKit.Button(Tr.T("Fechar"), (s, e) => Close());
             Controls.Add(split);
             Controls.Add(top);
-            Controls.Add(UiKit.Footer(_footer, probe, save, _back, close));
+            // the main action at the right end (plan, I.25 A3)
+            Controls.Add(UiKit.Footer(_footer, pane, _colorButton, save, _back, close, probe));
             CancelButton = close;
 
             _onlyWithElements.CheckedChanged += (s, e) => FillSpecs();
-            _colorView.CheckedChanged += (s, e) =>
-            {
-                if (_filling) return;
-                bool on = _colorView.Checked;
-                Queue.Enqueue(on ? Tr.T("colorir a vista") : Tr.T("limpar as cores"), app => UpdateColors(app, on));
-            };
             // the colors are saved in the view: when the window closes, the original appearance comes back
             FormClosed += (s, e) =>
             {
@@ -264,7 +283,7 @@ namespace BIMinFormation.Revit.UI
             _result = probed;
             _infos = PrevalidationService.Infos(Document);
             FillSpecs();
-            if (_colorView.Checked) UpdateColors(application, true);
+            if (_coloring) UpdateColors(application, true);
             return null;
         }
 
@@ -275,18 +294,18 @@ namespace BIMinFormation.Revit.UI
             _multistory = Warnings(Document);
             _infos = PrevalidationService.Infos(Document);
             FillSpecs();
-            if (_colorView.Checked) UpdateColors(application, true);
+            if (_coloring) UpdateColors(application, true);
         }
 
         /// <summary>Colors the active view (or clears the colors) in its own transaction, without triggering another refresh.</summary>
-        internal void UpdateColors(UIApplication application, bool on)
+        internal bool UpdateColors(UIApplication application, bool on)
         {
-            if (!Document.IsValidObject) return;
+            if (!Document.IsValidObject) return false;
             var view = application.ActiveUIDocument?.Document.Equals(Document) == true ? application.ActiveUIDocument.ActiveView : null;
             if (on && (view == null || !view.AreGraphicsOverridesAllowed()))
             {
                 _footer.Text = Tr.T("A vista ativa não aceita cores (tabela, folha…): abra uma vista de planta, corte ou 3D.");
-                return;
+                return false;
             }
 
             Writing = true;
@@ -296,7 +315,8 @@ namespace BIMinFormation.Revit.UI
                 transaction.Start();
                 int count = on ? _colors.Apply(view!, PrevalidationService.Colors(_result)) : _colors.Clear(Document);
                 transaction.Commit();
-                if (on && !IsDisposed) _footer.Text = count + Tr.T(" elemento(s) coloridos em \"") + view!.Name + Tr.T("\". As cores saem ao desmarcar ou fechar a janela.");
+                if (on && !IsDisposed) _footer.Text = count + Tr.T(" elemento(s) coloridos em \"") + view!.Name + Tr.T("\". As cores saem com \"Tirar as cores\" ou ao fechar a janela.");
+                return true;
             }
             finally
             {
@@ -304,17 +324,25 @@ namespace BIMinFormation.Revit.UI
             }
         }
 
+        /// <summary>The button says what a click does: Colorir a vista or Tirar as cores.</summary>
+        private void ShowColoring()
+        {
+            if (IsDisposed) return;
+            _colorButton.Text = _coloring ? Tr.T("Tirar as cores") : Tr.T("Colorir a vista");
+        }
+
         private void FillSpecs()
         {
             string? selected = _specs.SelectedRows.Count > 0 ? _specs.SelectedRows[0].Tag as string : null;
+            string search = _search.Text.Trim();
             _filling = true;
             try
             {
                 _specs.Rows.Clear();
                 if (_result.Orphans.Count > 0)
                 {
-                    int index = _specs.Rows.Add(Tr.T("Identidade sem ficha (EOI que não casa com nenhuma ficha)"), _result.Orphans.Count, "",
-                        _result.Orphans.Count, "");
+                    int index = _specs.Rows.Add(Tr.T("Identidade sem ficha (EOI que não casa com nenhuma ficha)"), _result.Orphans.Count,
+                        _result.Orphans.Count + Tr.T(" falham"));
                     _specs.Rows[index].Tag = OrphanRow;
                     _specs.Rows[index].DefaultCellStyle.ForeColor = UiKit.Pending;
                 }
@@ -322,14 +350,18 @@ namespace BIMinFormation.Revit.UI
                 foreach (var check in _result.Specifications.OrderBy(s => s.Specification.Name, Core.Classification.PortugueseComparer.Instance))
                 {
                     if (_onlyWithElements.Checked && check.Elements.Count == 0) continue;
+                    if (search.Length > 0 && check.Specification.Name.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+                    string situation = check.Failed > 0 ? check.Failed + Tr.T(" falham")
+                        : check.ToCheck > 0 ? check.ToCheck + Tr.T(" a conferir")
+                        : check.Elements.Count > 0 ? "ok" : "";
                     int index = _specs.Rows.Add(check.Specification.Name + (check.MissingRequired ? Tr.T(" (obrigatória no .ids; nenhum elemento)") : ""),
-                        check.Elements.Count, check.Ok, check.Failed, check.ToCheck);
+                        check.Elements.Count, situation);
                     var row = _specs.Rows[index];
                     row.Tag = check.Specification.Name;
                     if (check.Elements.Count == 0) row.DefaultCellStyle.ForeColor = UiKit.Muted;
-                    row.Cells[3].Style.ForeColor = check.Failed > 0 ? UiKit.Pending : UiKit.Muted;
-                    row.Cells[2].Style.ForeColor = check.Ok > 0 ? UiKit.Done : UiKit.Muted;
-                    row.Cells[4].Style.ForeColor = check.ToCheck > 0 ? UiKit.Warning : UiKit.Muted;
+                    row.Cells[2].Style.ForeColor = check.Failed > 0 ? UiKit.Pending : check.ToCheck > 0 ? UiKit.Warning
+                        : check.Elements.Count > 0 ? UiKit.Done : UiKit.Muted;
+                    row.Cells[2].ToolTipText = "ok " + check.Ok + Tr.T(" · falham ") + check.Failed + Tr.T(" · a conferir ") + check.ToCheck;
                 }
 
                 _specs.ClearSelection();
@@ -344,7 +376,7 @@ namespace BIMinFormation.Revit.UI
 
             var all = _result.Specifications.SelectMany(s => s.Elements).ToList();
             int missing = _result.Specifications.Count(s => s.MissingRequired);
-            _summary.Text = Tr.T("Fichas com elementos: ") + _result.Specifications.Count(s => s.Elements.Count > 0) + Tr.T(" de ") + _result.Specifications.Count
+            _summary = Tr.T("Fichas com elementos: ") + _result.Specifications.Count(s => s.Elements.Count > 0) + Tr.T(" de ") + _result.Specifications.Count
                             + Tr.T(" · verificações: ") + all.Count + " (ok " + all.Count(e => e.Status == CheckStatus.Pass || e.OkInModel)
                             + Tr.T(", falham ") + all.Count(e => e.Status == CheckStatus.Fail) + Tr.T(", a conferir ")
                             + all.Count(e => e.Status == CheckStatus.Unknown && !e.OkInModel) + ")"
@@ -354,7 +386,7 @@ namespace BIMinFormation.Revit.UI
             _back.Visible = probe != null;
             if (probe != null)
             {
-                _summary.Text += Tr.T(" · conferido no IFC (") + Core.Profile.ProfileStatus.Name(probe.Schema)
+                _summary += Tr.T(" · conferido no IFC (") + Core.Profile.ProfileStatus.Name(probe.Schema)
                                  + ", " + probe.When.ToString("HH:mm") + ")";
                 var notes = new List<string> { probe.Decided + Tr.T(" verificação(ões) decidida(s) pelo IFC (") + probe.Resolved + Tr.T(" estavam a conferir)") };
                 if (probe.NotExported > 0) notes.Add(probe.NotExported + Tr.T(" não saíram no IFC"));
@@ -372,6 +404,19 @@ namespace BIMinFormation.Revit.UI
                 _footer.Text = Tr.T("Ok no modelo: só faltam quantidades do exportador. Duplo clique aproxima.")
                                + (_multistory != null ? " " + _multistory : "");
             }
+            // the top: "N de M fichas" and the specifications by their worst situation (plan, I.25 A3)
+            var used = _result.Specifications.Where(c => c.Elements.Count > 0).ToList();
+            _count.Text = used.Count + Tr.T(" de ") + _result.Specifications.Count + Tr.T(" fichas");
+            int failing = used.Count(c => c.Failed > 0) + (_result.Orphans.Count > 0 ? 1 : 0);
+            int toCheck = used.Count(c => c.Failed == 0 && c.ToCheck > 0);
+            int ok = used.Count(c => c.Failed == 0 && c.ToCheck == 0);
+            _failCount.Text = failing + Tr.T(" falham");
+            _failCount.ForeColor = failing > 0 ? UiKit.Pending : UiKit.Muted;
+            _checkCount.Text = toCheck + Tr.T(" a conferir");
+            _checkCount.ForeColor = toCheck > 0 ? UiKit.Warning : UiKit.Muted;
+            _okCount.Text = ok + " ok";
+            _okCount.ForeColor = ok > 0 ? UiKit.Done : UiKit.Muted;
+            foreach (var label in new[] { _count, _failCount, _checkCount, _okCount }) _tips.SetToolTip(label, _summary);
             FillElements();
         }
 
@@ -461,17 +506,23 @@ namespace BIMinFormation.Revit.UI
 
         protected override IReadOnlyCollection<ElementId> SelectedIds() =>
             _elements.SelectedRows.Cast<DataGridViewRow>().Where(r => ((string)r.Tag!).Length > 0)
-                .Select(r => Adapter.ModelReader.ElementIdOf((string)r.Tag!)).Distinct().ToList();
+                .SelectMany(r => Adapter.ModelReader.SelectableIds(Document, (string)r.Tag!)).Distinct().ToList();
 
         protected override void SelectInGrid(ISet<long> ids)
         {
             _filling = true;
             try
             {
+                // a row of a type object is selected when an element of the type is (read once, not once per row)
+                var typesSelected = new System.Lazy<HashSet<long>>(() => new HashSet<long>(Adapter.ModelReader.ModelElements(Document)
+                    .Where(e => ids.Contains(e.Id.IdValue())).Select(e => e.GetTypeId().IdValue())));
                 foreach (DataGridViewRow row in _elements.Rows)
                 {
                     string tag = (string)row.Tag!;
-                    row.Selected = tag.Length > 0 && char.IsDigit(tag[0]) && ids.Contains(Adapter.ModelReader.ElementIdOf(tag).IdValue());
+                    bool isType = tag.Length > 0 && Adapter.ModelReader.IsTypeState(tag);
+                    row.Selected = tag.Length > 0 && char.IsDigit(tag[0])
+                                   && (isType ? typesSelected.Value.Contains(Adapter.ModelReader.ElementIdOf(tag).IdValue())
+                                       : ids.Contains(Adapter.ModelReader.ElementIdOf(tag).IdValue()));
                 }
             }
             finally

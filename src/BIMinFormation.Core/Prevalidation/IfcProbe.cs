@@ -44,6 +44,22 @@ namespace BIMinFormation.Core.Prevalidation
     }
 
     /// <summary>
+    /// Marks the id of the state of an IFC type object (plan, I.17 lot T; I.18 lot X1, R5-01): the model reader gives it to
+    /// a Revit type that has an exported occurrence, so the type state and the occurrence states of that type do not
+    /// collide. Shared by the model reader (that builds the states) and the IFC probe (that links them to the file, where
+    /// the exporter calculates the type's own GlobalId only while exporting, so it has to be found by Tag instead).
+    /// </summary>
+    public static class TypeStates
+    {
+        public const string Suffix = "#IfcType";
+
+        public static bool Is(string id) => id.EndsWith(Suffix, StringComparison.Ordinal);
+
+        /// <summary>The Revit element id in a type state's id (the part before the suffix); the id unchanged when it has none.</summary>
+        public static string RevitId(string id) => Is(id) ? id.Substring(0, id.Length - Suffix.Length) : id;
+    }
+
+    /// <summary>
     /// Check in the IFC: the specifications evaluated on the actually exported IFC, linked to the Revit elements by
     /// GlobalId. What was "to check" in the model (quantities, material, Psets the exporter calculates…) becomes pass or
     /// fail, because the IFC is what will be delivered.
@@ -72,8 +88,33 @@ namespace BIMinFormation.Core.Prevalidation
             // the project-level entity of the IFC, when there is only one of it
             var single = ifc.Elements.Where(e => ProjectLevel.Contains(e.Entity) && e.GlobalId != null).GroupBy(e => e.Entity)
                 .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().GlobalId!, StringComparer.Ordinal);
-            string? Key(ElementState element) =>
-                ProjectLevel.Contains(element.Entity) && single.TryGetValue(element.Entity, out var id) ? id : element.GlobalId;
+
+            // (entity, Tag) of the IFC's type objects (IfcDoorType…), to link a Revit type state by Tag = the Revit type id
+            // (plan, I.18 lot X1, R5-01): the exporter can give a type more than one IFC type object (mirrored, or one per
+            // material), so a state can link to several
+            var typeObjects = new Dictionary<(string Entity, string Tag), List<ElementState>>();
+            foreach (var element in ifc.Elements)
+            {
+                bool isTypeEntity = element.Entity.EndsWith("TYPE", StringComparison.Ordinal) || element.Entity.EndsWith("STYLE", StringComparison.Ordinal);
+                if (!isTypeEntity || !(element.Attributes.TryGetValue("Tag", out var tag) && tag.Text is { Length: > 0 } text)) continue;
+                var key = (element.Entity, text);
+                if (!typeObjects.TryGetValue(key, out var list)) typeObjects[key] = list = new List<ElementState>();
+                list.Add(element);
+            }
+
+            // the GlobalId(s) that decide a Revit element in the IFC: its own (or the project-level one when there is only
+            // one), or, for a type state, the type object(s) linked by Tag above; empty when nothing links
+            IReadOnlyList<string> KeysOf(ElementState element)
+            {
+                if (TypeStates.Is(element.Id) && typeObjects.TryGetValue((element.Entity, TypeStates.RevitId(element.Id)), out var types))
+                {
+                    return types.Where(t => t.GlobalId != null).Select(t => t.GlobalId!).ToList();
+                }
+
+                string? id = ProjectLevel.Contains(element.Entity) && single.TryGetValue(element.Entity, out var projectId)
+                    ? projectId : element.GlobalId;
+                return id != null ? new[] { id } : Array.Empty<string>();
+            }
 
             var inIfc = specifications.ToDictionary(s => s, s => new Dictionary<string, ElementResult>(StringComparer.Ordinal));
             var index = new SpecificationIndex(specifications);
@@ -91,8 +132,11 @@ namespace BIMinFormation.Core.Prevalidation
             var revitById = new Dictionary<string, ElementState>(StringComparer.Ordinal);
             foreach (var element in model.Model.Elements)
             {
-                string? id = Key(element);
-                if (id != null && !revitByGlobalId.ContainsKey(id)) revitByGlobalId[id] = element;
+                foreach (string id in KeysOf(element))
+                {
+                    if (!revitByGlobalId.ContainsKey(id)) revitByGlobalId[id] = element;
+                }
+
                 if (!revitById.ContainsKey(element.Id)) revitById[element.Id] = element;
             }
 
@@ -112,15 +156,25 @@ namespace BIMinFormation.Core.Prevalidation
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var element in check.Elements)
                 {
-                    string? id = Key(element.Element);
-                    if (id != null) seen.Add(id);
-                    if (id != null && results.TryGetValue(id, out var result))
+                    var ids = KeysOf(element.Element);
+                    foreach (string id in ids) seen.Add(id);
+                    var found = ids.Where(results.ContainsKey).Select(id => (Id: id, Result: results[id])).ToList();
+                    if (found.Count == 1)
                     {
-                        elements.Add(FromIfc(check.Specification, element.Element, result, exported.TryGetValue(id, out var inFile) ? inFile : null, ifc.Schema));
+                        elements.Add(FromIfc(check.Specification, element.Element, found[0].Result,
+                            exported.TryGetValue(found[0].Id, out var inFile) ? inFile : null, ifc.Schema));
                         info.Decided++;
                         if (element.Status == CheckStatus.Unknown) info.Resolved++;
                     }
-                    else if (id != null && exported.TryGetValue(id, out var other))
+                    else if (found.Count > 1)
+                    {
+                        // a type state linked to several IFC type objects (mirrored, or one per material; plan I.18 X1,
+                        // R5-01): the worst of them decides, like a copy does for an occurrence (FromIfcTypes)
+                        elements.Add(FromIfcTypes(check.Specification, element.Element, found, exported));
+                        info.Decided++;
+                        if (element.Status == CheckStatus.Unknown) info.Resolved++;
+                    }
+                    else if (ids.Select(id => exported.TryGetValue(id, out var e) ? e : null).FirstOrDefault(e => e != null) is { } other)
                     {
                         info.NotApplicableInIfc++;
                         elements.Add(Keep(check.Specification, element,
@@ -187,11 +241,37 @@ namespace BIMinFormation.Core.Prevalidation
                 if (failure != null)
                 {
                     return new RequirementCheck(f, CheckStatus.Fail, Prevalidator.Label(f),
-                        Tr.T("no IFC, na cópia que o exportador faz do elemento (") + name + "): " + Prevalidator.Describe(failure.Result));
+                        Tr.T("no IFC, na cópia que o exportador faz do elemento (") + copy.Entity + " " + name + "): "
+                        + Prevalidator.Describe(failure.Result), copyEntity: copy.Entity);
                 }
 
                 return existing?.Requirements.FirstOrDefault(r => ReferenceEquals(r.Facet, f))
                        ?? new RequirementCheck(f, CheckStatus.Pass, Prevalidator.Label(f), null);
+            }).ToList();
+            return new ElementCheck(revit, requirements, fromIfc: true);
+        }
+
+        /// <summary>
+        /// The result of a Revit type state linked to several IFC type objects (plan, I.18 lot X1, R5-01: the exporter makes
+        /// more than one type object for the same Revit type, e.g. mirrored or by material): a requirement that fails in any
+        /// of them is a failure, with that type object's name in the reason; the rest pass.
+        /// </summary>
+        private static ElementCheck FromIfcTypes(Specification specification, ElementState revit, IReadOnlyList<(string Id, ElementResult Result)> found,
+            IReadOnlyDictionary<string, ElementState> exported)
+        {
+            var requirements = specification.Requirements.Facets.Select(f =>
+            {
+                foreach (var (id, result) in found)
+                {
+                    var failure = result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f));
+                    if (failure == null) continue;
+                    string name = exported.TryGetValue(id, out var inFile) && inFile.Attributes.TryGetValue("Name", out var value)
+                                  && value.Text is { Length: > 0 } text ? text : id;
+                    return new RequirementCheck(f, CheckStatus.Fail, Prevalidator.Label(f),
+                        Tr.T("no IFC, num dos tipos que o exportador cria para ele (") + name + "): " + Prevalidator.Describe(failure.Result));
+                }
+
+                return new RequirementCheck(f, CheckStatus.Pass, Prevalidator.Label(f), null);
             }).ToList();
             return new ElementCheck(revit, requirements, fromIfc: true);
         }
@@ -220,8 +300,7 @@ namespace BIMinFormation.Core.Prevalidation
             if (value.Kind != ValueKind.Real && value.Kind != ValueKind.Integer) return value.ToString();
             bool mass = string.Equals(dataType, "IFCMASSMEASURE", StringComparison.OrdinalIgnoreCase);
             double number = mass ? value.Number / 1000 : value.Number;
-            return double.Parse(number.ToString("G12", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture)
-                       .ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+            return ValueMatcher.Clean(number).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
                    + (mass ? " kg" : "");
         }
 

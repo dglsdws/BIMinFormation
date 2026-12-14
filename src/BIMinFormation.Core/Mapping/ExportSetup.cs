@@ -72,6 +72,23 @@ namespace BIMinFormation.Core.Mapping
             CommonPropertySets = true;
         }
 
+        /// <summary>
+        /// Standard properties (<c>Set.Property</c>) the exporter writes in a requested set of the element type even though no
+        /// specification asks for them: it calculates them itself and joins them after the parameter template
+        /// (<see cref="ExporterMap.AddedToType"/>; Revit 2027, IFC 4.3 door and window panel). Empty when everything requested
+        /// goes out alone, or when nothing is left out.
+        /// </summary>
+        public IReadOnlyList<string> AddedByExporter(IfcSchemaVersion schema, ExporterCatalog exporter)
+        {
+            if (!OnlyRequested || RequestedSets == null || exporter.Year < 2027 || !(ExporterMap.For(exporter.Year) is { } map))
+                return new string[0];
+            var catalog = IfcSchemaCatalog.For(schema);
+            return RequestedSets.Where(p => p.Value != null)
+                .OrderBy(p => p.Key, System.StringComparer.Ordinal)
+                .SelectMany(p => map.AddedToType(catalog, p.Key).Where(n => !p.Value!.Contains(n)).Select(n => p.Key + "." + n))
+                .ToList();
+        }
+
         public static ExportSetup Build(IEnumerable<Specification> specifications, IfcSchemaVersion schema,
             ExporterCatalog exporter, string? propertySetsFile, bool onlyRequested = false)
         {
@@ -95,9 +112,9 @@ namespace BIMinFormation.Core.Mapping
 
             string? version = schema switch
             {
-                IfcSchemaVersion.Ifc2X3 => "IFC2x3CV2",
-                // the Reference View drops sets outside the certified list (Pset_DoorWindowGlazingType…)
-                IfcSchemaVersion.Ifc4 => "IFC4DTV",
+                // the Design Transfer View, with quantities; it also drops the sets outside its certified list
+                // (Pset_DoorWindowGlazingType…), which the mapping puts in user sets (ExporterCatalog.WritesInExportView)
+                IfcSchemaVersion.Ifc2X3 or IfcSchemaVersion.Ifc4 => ExporterCatalog.ExportVersion(schema),
                 // 2026+: IFC4x3 writes IFC4X3_ADD2 with quantities; 2025: only the Reference View (no quantities);
                 // 2023.1/2024: experimental (IFC4X3 header)
                 IfcSchemaVersion.Ifc4X3Add2 when exporter.Year >= 2025 => "IFC4x3",
@@ -144,7 +161,11 @@ namespace BIMinFormation.Core.Mapping
             var requested = Requested(specifications, catalog, exporter);
             bool common = !onlyRequested || requested == null
                           || requested.Keys.Any(k => !k.StartsWith("Qto_", System.StringComparison.Ordinal) && k != "BaseQuantities");
-            return set => exporter.HasStandardSet(set)
+            // a set Revit installs no parameter for, but that the exporter's own definitions write (inventory, plan I.19 Z4)
+            var map = ExporterMap.For(exporter.Year);
+            // and only inside the certified list of the view the plugin exports with (IFC4 Design Transfer View, IFC2x3 CV2)
+            return set => (exporter.HasStandardSet(set) || map?.HasPropertySet(catalog, set) == true)
+                          && exporter.WritesInExportView(catalog.Version, set)
                           && (exporter.Year < 2027 ? common : !onlyRequested || requested == null || requested.ContainsKey(set));
         }
 

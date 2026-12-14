@@ -17,6 +17,11 @@ namespace BIMinFormation.Revit.Adapter
 
         public static string RevitFolder => Path.GetDirectoryName(typeof(Document).Assembly.Location)!;
 
+        private static InstalledParameters? _current;
+
+        /// <summary>The ones of this Revit, read once.</summary>
+        public static InstalledParameters Current => _current ??= Load();
+
         public static InstalledParameters Load(string? folder = null)
         {
             var result = new InstalledParameters();

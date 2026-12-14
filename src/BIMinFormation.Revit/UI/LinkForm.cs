@@ -82,7 +82,7 @@ namespace BIMinFormation.Revit.UI
             scope.Controls.Add(new Label { Text = Tr.T("Alcance:"), AutoSize = true, Padding = UiKit.Px(0, 4, 8, 0) });
             scope.Controls.AddRange(new Control[] { _bySpecification, _byEntity, _all });
 
-            var ok = UiKit.Button(Tr.T("Vincular"), (s, e) =>
+            var ok = UiKit.PrimaryButton(Tr.T("Vincular"), (s, e) =>
             {
                 Chosen = _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as LinkCandidate : null;
                 if (Chosen == null) return;
@@ -101,7 +101,7 @@ namespace BIMinFormation.Revit.UI
             Controls.Add(_list);
             Controls.Add(label);
             Controls.Add(scope);
-            Controls.Add(UiKit.Footer(new Label(), ok, cancel));
+            Controls.Add(UiKit.Footer(new Label(), cancel, ok)); // the main action at the right end (plan, I.25)
         }
     }
 }

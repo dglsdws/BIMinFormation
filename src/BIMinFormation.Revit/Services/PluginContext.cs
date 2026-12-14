@@ -56,9 +56,7 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Recognizer of the specifications in use, built once per context.</summary>
         public Core.Classification.Recognizer Recognizer => _recognizer ??= new Core.Classification.Recognizer(Library.Specifications);
 
-        private static InstalledParameters? _installed;
-
-        public static InstalledParameters Installed => _installed ??= InstalledParameters.Load();
+        public static InstalledParameters Installed => InstalledParameters.Current;
 
         private PluginContext(ProjectProfile profile, ProfileStatus status, IdsLibrary library, IfcSchemaVersion schema,
             ExporterCatalog exporter)

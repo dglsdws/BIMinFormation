@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -22,7 +23,7 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public static string PropertySetsPath =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BIMinFormation", "Exportacao",
-                "BIMinFormation_PropertySets_" + (2000 + typeof(Document).Assembly.GetName().Version!.Major) + ".txt");
+                "BIMinFormation_PropertySets_" + ModelReader.RevitYear + ".txt");
 
         /// <summary>
         /// Rewrites the values calculated by the plugin (derived link, e.g. the element material) that changed in the model,
@@ -69,7 +70,7 @@ namespace BIMinFormation.Revit.Services
             int count = new FilteredElementCollector(document).OfClass(typeof(Autodesk.Revit.DB.Architecture.Stairs))
                 .Cast<Autodesk.Revit.DB.Architecture.Stairs>()
                 .Count(s => s.NumberOfStories > 1 || s.MultistoryStairsId != ElementId.InvalidElementId);
-            bool predefined = typeof(Document).Assembly.GetName().Version!.Major >= 27;
+            bool predefined = ModelReader.RevitYear >= 2027;
             return count == 0
                 ? null
                 : count + Tr.T(" escada(s) de vários pavimentos: o exportador do Revit repete a escada em cada pavimento, e as cópias ")
@@ -97,7 +98,7 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public static string? AddressWarning(Document document)
         {
-            if (typeof(Document).Assembly.GetName().Version!.Major != 23) return null;
+            if (ModelReader.RevitYear != 2023) return null;
             string address = (document.ProjectInformation?.get_Parameter(BuiltInParameter.PROJECT_ADDRESS)?.AsString() ?? "").Trim();
             return address.IndexOf('\n') < 0 && address.IndexOf('\r') < 0
                 ? null
@@ -141,6 +142,56 @@ namespace BIMinFormation.Revit.Services
             return true;
         }
 
+        /// <summary>
+        /// Properties of the standard <c>Pset_</c> filled in the model: a parameter named <c>Pset_X.Prop</c> (or
+        /// <c>Pset_X.Prop[Type]</c>) with a value in some element or type of its binding. "Only what the specifications ask
+        /// for" leaves out what nobody asked for <b>and nobody filled</b> (user feedback of 12/12/2026: LiningDepth and
+        /// ElevationOfRefHeight filled in the Data window did not come out of the IFC).
+        /// </summary>
+        internal static List<(string Set, string Property)> FilledStandardProperties(Document document, PluginContext context)
+        {
+            var sets = context.SchemaCatalog.PropertySets.Where(s => !s.IsQuantitySet)
+                .ToDictionary(s => s.Name, s => new HashSet<string>(s.Properties.Select(p => p.Name), StringComparer.Ordinal), StringComparer.Ordinal);
+            var found = new HashSet<(string Set, string Property)>();
+            var wanted = new[] { new List<(Definition Definition, (string, string) Key)>(), new List<(Definition Definition, (string, string) Key)>() };
+            var categories = new[] { new HashSet<ElementId>(), new HashSet<ElementId>() }; // instances, types
+            for (var binding = document.ParameterBindings.ForwardIterator(); binding.MoveNext();)
+            {
+                if (binding.Key is not { } definition || binding.Current is not ElementBinding bound) continue;
+                string name = definition.Name.EndsWith("[Type]", StringComparison.Ordinal)
+                    ? definition.Name.Substring(0, definition.Name.Length - "[Type]".Length) : definition.Name;
+                int dot = name.IndexOf('.');
+                if (dot <= 0) continue;
+                string set = name.Substring(0, dot), property = name.Substring(dot + 1);
+                if (!sets.TryGetValue(set, out var properties) || !properties.Contains(property)
+                    || !context.Exporter.WritesInExportView(context.SchemaCatalog.Version, set)) continue;
+                int scope = bound is TypeBinding ? 1 : 0;
+                wanted[scope].Add((definition, (set, property)));
+                foreach (Category category in bound.Categories) categories[scope].Add(category.Id);
+            }
+
+            for (int scope = 0; scope < 2; scope++)
+            {
+                if (wanted[scope].Count == 0 || categories[scope].Count == 0) continue;
+                var collector = new FilteredElementCollector(document).WherePasses(new ElementMulticategoryFilter(categories[scope]));
+                foreach (var element in scope == 1 ? collector.WhereElementIsElementType() : collector.WhereElementIsNotElementType())
+                {
+                    foreach (var (definition, key) in wanted[scope])
+                    {
+                        if (found.Contains(key)) continue;
+                        var parameter = element.get_Parameter(definition);
+                        if (parameter != null && parameter.HasValue
+                            && (parameter.StorageType != StorageType.String || !string.IsNullOrWhiteSpace(parameter.AsString())))
+                        {
+                            found.Add(key);
+                        }
+                    }
+                }
+            }
+
+            return found.ToList();
+        }
+
         public static ExportSetup Prepare(Document document, PluginContext context, string? propertySetsPath = null)
         {
             context = SpecificationUse.Refresh(document, context); // the mapping covers the specifications in use now
@@ -162,6 +213,11 @@ namespace BIMinFormation.Revit.Services
             if (!setup.CanExport) return setup;
 
             RefreshDerived(document, context);
+
+            if (setup.OnlyRequested)
+            {
+                foreach (var (set, property) in FilledStandardProperties(document, context)) setup.AlsoRequest(set, property);
+            }
 
             if (path != null)
             {

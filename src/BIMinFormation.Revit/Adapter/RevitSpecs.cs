@@ -132,10 +132,7 @@ namespace BIMinFormation.Revit.Adapter
         }
 
         /// <summary>Rounds to 12 significant digits (keeps 0, infinities and NaN as they are).</summary>
-        public static double Clean(double value) =>
-            value == 0 || double.IsNaN(value) || double.IsInfinity(value)
-                ? value
-                : double.Parse(value.ToString("G12", System.Globalization.CultureInfo.InvariantCulture), System.Globalization.CultureInfo.InvariantCulture);
+        public static double Clean(double value) => Rules.ValueMatcher.Clean(value);
 
         /// <summary>
         /// A value in SI (text with a decimal point) as the project shows it, in the units the user works with ("200 mm");

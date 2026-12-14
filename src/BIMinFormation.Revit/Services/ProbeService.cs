@@ -67,7 +67,13 @@ namespace BIMinFormation.Revit.Services
                     }
 
                     var version = (IFCVersion)Enum.Parse(typeof(IFCVersion), setup.IfcVersion!);
+                    // the same parameter template as the Export button (saved by Prepare in this group): sets and quantities
+                    // left out by "only what the IDS asks" stay out of the check IFC too
+#if REVIT2027
+                    path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities, setup.Name);
+#else
                     path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities);
+#endif
                 }
                 finally
                 {

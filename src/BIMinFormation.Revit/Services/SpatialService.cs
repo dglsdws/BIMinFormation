@@ -130,8 +130,9 @@ namespace BIMinFormation.Revit.Services
             string number = spatial.Number ?? "";
             // the name parameter: Element.Name of a room already ends with the number ("Sala 101"; report of 10/12/2026: "101 Sala 101")
             string name = spatial.get_Parameter(BuiltInParameter.ROOM_NAME)?.AsString() ?? spatial.Name ?? "";
-            string kind = spatial is Area ? Tr.T("Área") : spatial is Autodesk.Revit.DB.Mechanical.Space ? Tr.T("Espaço de MEP") : Tr.T("Ambiente");
-            return (number.Length > 0 ? number + " " : "") + (spatial is Area ? "" : name) + " (" + kind + ")";
+            // a room is the common case: no "(Ambiente)" after it (plan, I.25 A2 item 2); areas and MEP spaces keep their kind
+            string? kind = spatial is Area ? Tr.T("Área") : spatial is Autodesk.Revit.DB.Mechanical.Space ? Tr.T("Espaço de MEP") : null;
+            return ((number.Length > 0 ? number + " " : "") + (spatial is Area ? "" : name)).Trim() + (kind != null ? " (" + kind + ")" : "");
         }
 
         private static string? Text(Element element, BuiltInParameter id) =>

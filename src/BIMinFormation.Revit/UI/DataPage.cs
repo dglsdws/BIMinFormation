@@ -55,25 +55,52 @@ namespace BIMinFormation.Revit.UI
 
         private Button? _colorButton;
 
-        /// <summary>"Colorir a vista" for the footer of the fields (plan, I.10 F2, item 7): the items of this tab color the active view.</summary>
+        /// <summary>
+        /// "Colorir a vista" in the footer of the window, before Fechar and Aplicar (plan, I.25 A1: above the list it was
+        /// hidden by the total in a list of ~400 px). The items of this tab color the active view.
+        /// </summary>
         protected Button ColorButton(DataTab tab)
         {
-            _colorButton = UiKit.Button(Ids.Tr.T("Colorir a vista"), (s, e) => Host.ToggleColors(tab), 130);
+            _colorButton = UiKit.Button(Ids.Tr.T("Colorir a vista"), (s, e) => Host.ToggleColors(tab), 120);
             _colorButton.Tag = tab;
             return _colorButton;
         }
 
         /// <summary>
-        /// The legend of the list with "Colorir a vista" beside it, above the list (I.14 R3-09: in the footer of the fields it
-        /// left ~120 px to the summary; here it is next to the colors it explains).
+        /// The legend and the total of pendencies of the tab (<see cref="ShowTotal"/>) under the list, each on its own line,
+        /// so neither covers the other in a narrow list (plan, I.25 A1 and A2 item 1).
         /// </summary>
-        protected System.Windows.Forms.Control LegendWithColors(DataTab tab)
+        protected System.Windows.Forms.Control ListFooter()
         {
-            var legend = StatusStyle.Legend();
-            var button = ColorButton(tab);
-            button.Margin = UiKit.Px(12, 0, 0, 2);
-            legend.Controls.Add(button);
-            return legend;
+            var panel = new System.Windows.Forms.FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                Padding = UiKit.Px(4, 4, 4, 4),
+            };
+            panel.Controls.Add(StatusStyle.ListLegend());
+            panel.Controls.Add(_total);
+            // a long total wraps in a narrow list instead of being cut
+            panel.Resize += (s, e) => _total.MaximumSize = new System.Drawing.Size(Math.Max(UiKit.Px(60), panel.ClientSize.Width - UiKit.Px(12)), 0);
+            return panel;
+        }
+
+        /// <summary>Total of pendencies of the tab, under the legend of the list (<see cref="ListFooter"/>).</summary>
+        private readonly Label _total = new Label { AutoSize = true, Padding = UiKit.Px(0, 2, 8, 0) };
+
+        /// <summary>
+        /// Shows the total of pendencies of the tab (plan, I.18 lot X5), at the legend and at the tab's own title (so the user
+        /// sees the total of the three tabs without switching). <paramref name="pending"/>: requirements not met, summed over
+        /// every item loaded (not only the filter or the nodes open); <c>null</c> = nothing is required in the tab.
+        /// <paramref name="items"/>: elements and type objects with a pendency (0 when <paramref name="pending"/> is 0 or
+        /// <c>null</c>).
+        /// </summary>
+        protected void ShowTotal(int? pending, int items)
+        {
+            _total.Text = pending == null ? Ids.Tr.T("Total: nada exigido")
+                : pending == 0 ? Ids.Tr.T("Total: tudo atendido")
+                : Ids.Tr.T("Total: ") + pending + Ids.Tr.T(" pendente(s) em ") + items + Ids.Tr.T(" item(ns)");
+            _total.ForeColor = pending > 0 ? UiKit.Pending : pending == 0 ? UiKit.Done : UiKit.Muted;
+            Host.UpdateTabTitle(this, pending > 0 ? pending : null);
         }
 
         /// <summary>The tab that colors the view changed: the button says what a click does.</summary>
@@ -90,6 +117,49 @@ namespace BIMinFormation.Revit.UI
         /// <summary>The colors from the pendencies (id → requirements not met; missing = nothing required).</summary>
         protected static Dictionary<ElementId, Adapter.ViewColor> ColorsOf(IEnumerable<KeyValuePair<long, int>> pending) =>
             pending.ToDictionary(p => p.Key.ToElementId(), p => p.Value > 0 ? Adapter.ViewColor.Fail : Adapter.ViewColor.Ok);
+
+        /// <summary>
+        /// The list on the left and the fields on the right (plan, I.16 V1). The width of the list is the window's
+        /// (<see cref="IfcDataForm.ListWidth"/>): the same in Spatial Elements and Elements, the last one dragged. It is placed
+        /// when the split has its real size: placed in <c>Load</c>, the page still had the default 150 px of a UserControl,
+        /// Revit cut the distance to ~120 px and the fixed panel kept it when the window grew.
+        /// </summary>
+        protected SplitContainer ListSplit()
+        {
+            var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1 };
+            bool placing = false;
+            int placedAt = -1;
+            void Place()
+            {
+                if (!Visible || split.Width < UiKit.Px(500) || placedAt == Host.ListWidth) return;
+                placing = true;
+                try
+                {
+                    int minimum = UiKit.Px(180);
+                    if (split.Panel1MinSize != minimum) split.Panel1MinSize = Math.Min(minimum, split.Width / 3);
+                    split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(Host.ListWidth, split.Width - UiKit.Px(420)));
+                    placedAt = Host.ListWidth;
+                }
+                catch (Exception ex)
+                {
+                    Log.Info("Data window: list width not placed (" + ex.Message + ")");
+                }
+                finally
+                {
+                    placing = false;
+                }
+            }
+
+            split.SizeChanged += (s, e) => Place();
+            VisibleChanged += (s, e) => Place(); // the other tab may have changed the width
+            split.SplitterMoved += (s, e) =>
+            {
+                if (placing || placedAt < 0) return;
+                Host.ListWidth = split.SplitterDistance;
+                placedAt = Host.ListWidth;
+            };
+            return split;
+        }
 
         /// <summary>The Close button of the page (Esc closes the window while the page is in front).</summary>
         internal Button? Closer { get; private set; }
