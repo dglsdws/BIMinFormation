@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -181,6 +181,26 @@ namespace BIMinFormation.Revit.UI
         /// </summary>
         internal Action<string, Action> Runner = (name, action) => action();
 
+        /// <summary>The work handed to <see cref="Runner"/> is running (Revit took it): a box it shows is not Revit waiting.</summary>
+        private bool _running;
+
+        /// <summary>
+        /// Hands work to <see cref="Runner"/>, marked as running while it runs (usage test of 14/12/2026: the footer said
+        /// "Aguardando o Revit" while the window's own message about an invalid value was open).
+        /// </summary>
+        private void RunQueued(string name, Action action) => Runner(name, () =>
+        {
+            _running = true;
+            try
+            {
+                action();
+            }
+            finally
+            {
+                _running = false;
+            }
+        });
+
         /// <summary>
         /// The links applied changed the profile (I.14 R3-02): the owner passes the new context to the window (every tab reads
         /// and writes with the new mapping). Without an owner the panel takes it alone.
@@ -316,7 +336,7 @@ namespace BIMinFormation.Revit.UI
             _search.TextChanged += (s, e) => { _searchDelay.Stop(); _searchDelay.Start(); };
             _searchDelay.Tick += (s, e) => { _searchDelay.Stop(); Fill(); };
 
-            _apply = UiKit.PrimaryButton(Tr.T("Aplicar"), (s, e) => Runner(Tr.T("Aplicar"), Apply));
+            _apply = UiKit.PrimaryButton(Tr.T("Aplicar"), (s, e) => RunQueued(Tr.T("Aplicar"), Apply));
             // copy and paste the filling of an item (plan, I.11 F4); paste and paste special in one menu
             _copy = UiKit.Button(Tr.T("Copiar"), (s, e) => CopyFields(), 80);
             var pasteMenu = new ContextMenuStrip();
@@ -356,6 +376,7 @@ namespace BIMinFormation.Revit.UI
             {
                 // the request still waits: Revit does not run it with a command, an edit mode (sketch) or a dialog open
                 _waiting.Stop();
+                if (_running) return; // it runs: what is open is this window's own message
                 _footerBeforeWaiting = _footer.Text;
                 _footer.Text = Tr.T("Aguardando o Revit (ele não atende com um comando, um modo de edição ou outra caixa aberta)...");
             };
@@ -742,7 +763,7 @@ namespace BIMinFormation.Revit.UI
         internal void RequestReplan()
         {
             if (Replan == null || _view.Target == null) return;
-            if (IsHandleCreated) BeginInvoke(new Action(() => Runner(Tr.T("refazer as exigências"), ReplanNow)));
+            if (IsHandleCreated) BeginInvoke(new Action(() => RunQueued(Tr.T("refazer as exigências"), ReplanNow)));
             else ReplanNow();
         }
 
@@ -1210,7 +1231,7 @@ namespace BIMinFormation.Revit.UI
         {
             if (!(_grid.CurrentRow?.Tag is FieldItem item) || LinkBlock(item) != null) return;
             var view = _view;
-            Runner(Tr.T("vincular parâmetro"), () =>
+            RunQueued(Tr.T("vincular parâmetro"), () =>
             {
                 if (_view != view) return; // another item meanwhile
                 var candidates = LinkCandidates(item);
@@ -1498,7 +1519,7 @@ namespace BIMinFormation.Revit.UI
                 chosen = form.Chosen;
             }
 
-            Runner(Tr.T("colar"), () =>
+            RunQueued(Tr.T("colar"), () =>
             {
                 bool names = chosen != null;
                 bool Wanted(PasteLine l) => chosen == null || chosen.Contains(l.Field.Key);
@@ -1543,12 +1564,14 @@ namespace BIMinFormation.Revit.UI
             {
                 // stair runs take only a code: left out and said here (I.14 R3-10)
                 int runs = Unclassifiable == null ? 0 : members.Count(m => m.Target != null && Unclassifiable(m.Target));
+                // the ones already of this classification are counted as equal, as the fields are (usage test of 14/12/2026)
+                int same = members.Count(m => m.Target != null && (Unclassifiable == null || !Unclassifiable(m.Target)) && SameClassification(m, clip));
                 rows.Add(new PasteForm.Row
                 {
                     Key = PasteForm.ClassificationKey,
                     Field = Tr.T("Classificação (entidade e tipo predefinido)"),
                     Value = clip.Entity + (clip.Predefined != null ? "/" + clip.Predefined : ""),
-                    Where = Tr.T("em ") + (members.Count - runs) + Tr.T(" de ") + members.Count,
+                    Where = Tr.T("em ") + (members.Count - runs - same) + Tr.T(" de ") + members.Count + (same > 0 ? " (" + same + Tr.T(" igual(is)") + ")" : ""),
                     Reason = runs > 0 ? Tr.T("lance de escada: só o código") + " (" + runs + ")" : "",
                     Checkable = runs < members.Count,
                 });
@@ -1588,8 +1611,16 @@ namespace BIMinFormation.Revit.UI
             }
 
             var chosen = form.Chosen;
-            Runner(Tr.T("colar"), () => WriteMany(clip, chosen, special));
+            RunQueued(Tr.T("colar"), () => WriteMany(clip, chosen, special));
         }
+
+        /// <summary>
+        /// The element is already of the classification copied, as this window reads it (entity, and the predefined type
+        /// when one was copied): nothing to write (usage test of 14/12/2026: three doors already IfcDoor/DOOR were rewritten).
+        /// </summary>
+        private static bool SameClassification(FieldView member, FieldClipboard clip) =>
+            clip.Entity != null && string.Equals(member.Entity, clip.Entity, StringComparison.OrdinalIgnoreCase)
+            && (clip.Predefined == null || string.Equals(member.Row?.State?.PredefinedType, clip.Predefined, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Writes a paste in several elements: classification, then the fields that decide, then the others; one undo step.</summary>
         private void WriteMany(FieldClipboard clip, ISet<string> chosen, bool names)
@@ -1606,7 +1637,10 @@ namespace BIMinFormation.Revit.UI
                 group.Start();
                 if (CanClassify(clip) && chosen.Contains(PasteForm.ClassificationKey))
                 {
-                    var own = WriteClassification!(clip.Entity, clip.Predefined, targets);
+                    var differ = targets.Where(t => !_view.Members!.Any(m => m.Target == t && SameClassification(m, clip))).ToList();
+                    (int Written, IReadOnlyList<string> Failures) own = differ.Count == 0
+                        ? (0, Array.Empty<string>())
+                        : WriteClassification!(clip.Entity, clip.Predefined, differ);
                     written += own.Written;
                     failures.AddRange(own.Failures);
                 }

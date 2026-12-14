@@ -128,7 +128,9 @@ namespace BIMinFormation.Exporter
         {
             string upper = idsDataType.ToUpperInvariant();
             string core = upper.StartsWith("IFC", StringComparison.Ordinal) ? upper.Substring(3) : upper;
-            string? propertyType = Find(core, catalog);
+            // IfcTime is a time of day (text, "12:30:00"), the exporter's LocalTime; "Time" is IfcTimeMeasure, seconds
+            // (report of 14/12/2026, 1.1: IFCTIME took a number parameter and writing "12:30:00" failed)
+            string? propertyType = core == "TIME" ? Find("LocalTime", catalog) : Find(core, catalog);
             if (propertyType == null && core.EndsWith("MEASURE", StringComparison.Ordinal))
             {
                 propertyType = Find(core.Substring(0, core.Length - "MEASURE".Length), catalog);

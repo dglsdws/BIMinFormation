@@ -832,8 +832,7 @@ namespace BIMinFormation.Revit.Adapter
             }
 #endif
 
-            string? predefined = Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
-                                 ?? (type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE))
+            string? predefined = Predefined(element, type)
                                  ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element, entity) : null);
             if (_schema != null && DropsPredefinedType(type, entity, _schema)
                 || swapped && string.Equals(entity, "IfcDistributionElement", StringComparison.OrdinalIgnoreCase))
@@ -934,7 +933,7 @@ namespace BIMinFormation.Revit.Adapter
                 propertySets: plainRun ? new List<PropertySetState>()
                     : PropertySets(element, own, type, typeIndex, typeData?.Sets, entity, predefined),
                 classifications: Classifications(own, typeIndex),
-                relations: entityOverride != null ? null : Relations(element, session, entity));
+                relations: entityOverride != null ? ProjectLevelRelations(element.Document, entityOverride) : Relations(element, session, entity));
         }
 
         /// <summary>
@@ -967,6 +966,37 @@ namespace BIMinFormation.Revit.Adapter
         /// storey; a curtain panel or mullion is aggregated by its curtain wall; a pipe, duct or fitting is assigned to the
         /// IfcDistributionSystem of its Revit system. A storey is aggregated by the building.
         /// </summary>
+        /// <summary>
+        /// IfcBuilding in IfcSite in IfcProject (IfcRelAggregates, as every export of Revit writes them; report of 14/12/2026,
+        /// 2.4). The site is the topography surface when there is one (2023), else the Project Information.
+        /// </summary>
+        private static ElementRelations? ProjectLevelRelations(Document document, string entity)
+        {
+            var info = document.ProjectInformation;
+            if (info == null) return null;
+            string id = info.Id.IdValue().ToString();
+            if (string.Equals(entity, "IfcBuilding", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ElementRelations(aggregate: SiteTopography(document)?.Id.IdValue().ToString() ?? id + SiteSuffix);
+            }
+
+            return string.Equals(entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
+                ? new ElementRelations(aggregate: id + ProjectSuffix)
+                : null;
+        }
+
+        /// <summary>
+        /// The wall (or roof, floor) a door or window fills: the exporter cuts an IfcOpeningElement in the host and fills it
+        /// (IfcRelVoidsElement, IfcRelFillsElement). Kept here as the host itself, which is what a partOf on these relations asks
+        /// (report of 14/12/2026, 2.4). Not in a curtain wall: there the door is a panel of the wall, without an opening.
+        /// </summary>
+        private static string? FilledHost(Element element, long category) =>
+            (category == (long)BuiltInCategory.OST_Doors || category == (long)BuiltInCategory.OST_Windows)
+            && element is FamilyInstance { Host: HostObject host }
+            && !(host is Autodesk.Revit.DB.Wall { WallType: { Kind: WallKind.Curtain } })
+                ? host.Id.IdValue().ToString()
+                : null;
+
         private static ElementRelations? Relations(Element element, Session session, string? entity)
         {
             var document = element.Document;
@@ -985,9 +1015,20 @@ namespace BIMinFormation.Revit.Adapter
                 return new ElementRelations(aggregate: host.Id.IdValue().ToString(), groups: Systems(element));
             }
 
+            // a run or landing is a part of its IfcStair (IfcRelAggregates; report of 14/12/2026, 2.4)
+            string? stair = element switch
+            {
+                Autodesk.Revit.DB.Architecture.StairsRun run => run.GetStairs()?.Id.IdValue().ToString(),
+                Autodesk.Revit.DB.Architecture.StairsLanding landing => landing.GetStairs()?.Id.IdValue().ToString(),
+                _ => null,
+            };
             var groups = Systems(element);
+            if (stair != null) return new ElementRelations(aggregate: stair, groups: groups);
             string? container = RoomContainer(element, entity) ?? storey;
-            return container == null && groups.Count == 0 ? null : new ElementRelations(container: container, groups: groups);
+            string? filled = FilledHost(element, category);
+            return container == null && groups.Count == 0 && filled == null
+                ? null
+                : new ElementRelations(container: container, groups: groups, voids: filled);
         }
 
         /// <summary>
@@ -1160,6 +1201,23 @@ namespace BIMinFormation.Revit.Adapter
                     ? ((element is FamilyInstance || element is DirectShape) && string.Equals(fromFile.Entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
                         ? "IfcGeographicElement" : fromFile.Entity, EntityOrigin.Inferred)
                 : ("IfcBuildingElementProxy", EntityOrigin.Inferred);
+        }
+
+        /// <summary>
+        /// The predefined type the user gave the element: IfcExportType, else the part after the dot of IfcExportAs
+        /// ("IfcWall.SOLIDWALL", the exporter takes it when IfcExportType is empty; report of 14/12/2026, 2.2), first on the
+        /// instance, then on the type. <c>null</c> = none given (the exporter then uses its default).
+        /// </summary>
+        public static string? Predefined(Element element, ElementType? type) =>
+            Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
+            ?? AfterDot(Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS))
+            ?? (type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE)
+                                      ?? AfterDot(Text(type, BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS)));
+
+        private static string? AfterDot(string? value)
+        {
+            int dot = value?.IndexOf('.') ?? -1;
+            return dot > 0 && dot < value!.Length - 1 ? value.Substring(dot + 1).Trim() : null;
         }
 
         private static string StripPredefined(string value)

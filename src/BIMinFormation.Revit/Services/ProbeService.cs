@@ -70,9 +70,11 @@ namespace BIMinFormation.Revit.Services
                     // the same parameter template as the Export button (saved by Prepare in this group): sets and quantities
                     // left out by "only what the IDS asks" stay out of the check IFC too
 #if REVIT2027
-                    path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities, setup.Name);
+                    path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities, setup.Name,
+                        setup.CommonPropertySets);
 #else
-                    path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities);
+                    path = IfcExport.Export(document, folder, FileName, version, setup.PropertySetsFile, setup.BaseQuantities,
+                        commonPropertySets: setup.CommonPropertySets);
 #endif
                 }
                 finally

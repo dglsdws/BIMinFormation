@@ -139,7 +139,7 @@ namespace BIMinFormation.Revit.Services
 
         /// <summary>
         /// Values for a list in the window (user feedback of 09/12/2026: every enumeration a list): what the .ids accept, else
-        /// the schema (enumeration), else true/false for a boolean (true/false/unknown for a logical).
+        /// the schema (enumeration), else true/false for a boolean or a logical.
         /// </summary>
         public IReadOnlyList<string>? Choices
         {
@@ -151,10 +151,15 @@ namespace BIMinFormation.Revit.Services
             }
         }
 
+        /// <summary>
+        /// True/false for IfcBoolean and IfcLogical. No "unknown" for a logical (report of 14/12/2026, 1.2): its parameter is a
+        /// Revit Yes/No, which holds only 0 or 1, so "unknown" could be chosen and never written.
+        /// </summary>
         private static IReadOnlyList<string>? BooleanChoices(string? dataType) =>
-            string.Equals(dataType, "IfcBoolean", StringComparison.OrdinalIgnoreCase) ? new[] { "true", "false" }
-            : string.Equals(dataType, "IfcLogical", StringComparison.OrdinalIgnoreCase) ? new[] { "true", "false", "unknown" }
-            : null;
+            string.Equals(dataType, "IfcBoolean", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dataType, "IfcLogical", StringComparison.OrdinalIgnoreCase)
+                ? new[] { "true", "false" }
+                : null;
     }
 
     /// <summary>An IFC entity as it will be exported (one Revit element), and what the .ids ask of it.</summary>

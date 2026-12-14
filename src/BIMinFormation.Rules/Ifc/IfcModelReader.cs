@@ -973,7 +973,9 @@ namespace BIMinFormation.Rules.Ifc
             for (int depth = 0; current.HasValue && depth < 64; depth++)
             {
                 if (IsA(current.Value, "IfcClassification")) return current;
-                if (Get(current.Value, "ReferencedSource") == null) throw new InvalidDataException("no ReferencedSource");
+                // a reference without a source has no system (ifcopenshell.util.classification.get_classification returns None);
+                // it no longer drops every classification of the element (report of 14/12/2026, 1.5)
+                if (Get(current.Value, "ReferencedSource") == null) return null;
                 current = Ref(current.Value, "ReferencedSource");
             }
 

@@ -19,9 +19,18 @@ namespace BIMinFormation.Revit.Commands
     {
         public const string Title = "BIMinFormation";
 
+        /// <summary>
+        /// The title of a Revit dialog. Revit 2027 puts the add-in name before it ("BIMinFormation - …"; usage test of
+        /// 14/12/2026: "BIMinFormation - BIMinFormation — Sobre"), so there the part after the name is enough.
+        /// </summary>
+        public static string Caption(string title) =>
+            Adapter.ModelReader.RevitYear >= 2027 && title.StartsWith(Title + " — ", StringComparison.Ordinal)
+                ? title.Substring(Title.Length + 3)
+                : title;
+
         public static void Show(string title, string main, string? content = null)
         {
-            var dialog = new TaskDialog(title) { MainInstruction = main };
+            var dialog = new TaskDialog(Caption(title)) { MainInstruction = main };
             if (content != null)
             {
                 dialog.MainContent = content;

@@ -20,8 +20,12 @@ namespace BIMinFormation.Revit.Adapter
         /// check took the session template and wrote every common set (12/12/2026: the roof slabs got Pset_SlabCommon in the
         /// check IFC and nothing in the exported one).
         /// </param>
+        /// <param name="commonPropertySets">
+        /// The common sets (Pset_…), as the Export button sets them (<c>ExportSetup.CommonPropertySets</c>: off when "only what
+        /// the IDS asks" asks only quantities). Report of 14/12/2026, 2.1: the IFC check always wrote them in 2023 to 2026.
+        /// </param>
         public static string Export(Document document, string folder, string name, IFCVersion version,
-            string? propertySetsFile, bool baseQuantities = true, string? parameterTemplate = null)
+            string? propertySetsFile, bool baseQuantities = true, string? parameterTemplate = null, bool commonPropertySets = true)
         {
             Directory.CreateDirectory(folder);
             var options = new IFCExportOptions
@@ -31,7 +35,7 @@ namespace BIMinFormation.Revit.Adapter
                 WallAndColumnSplitting = false,
             };
             options.AddOption("ExportBaseQuantities", baseQuantities ? "true" : "false"); // 2027 without a named template reads it from here
-            options.AddOption("ExportIFCCommonPropertySets", "true");
+            options.AddOption("ExportIFCCommonPropertySets", commonPropertySets ? "true" : "false");
             options.AddOption("ExportInternalRevitPropertySets", "false");
             // a roof (and a floor) as one entity, not an IfcRoof with one IfcSlab ROOF per slope (revit-ifc Release_27.x.x,
             // RoofExporter.ExportRoofOrFloorAsContainer: createSubcomponents = !ExportHostAsSingleEntity). The slab parts took the
@@ -54,8 +58,11 @@ namespace BIMinFormation.Revit.Adapter
                 // options again; filling it does no harm)
                 var template = IFCParameterTemplate.GetOrCreateInSessionTemplate(document);
                 template.ExportIFCBaseQuantities = baseQuantities;
-                template.ExportIFCCommonPropertySets = true;
+                template.ExportIFCCommonPropertySets = commonPropertySets;
                 template.ExportRevitElementParameters = false;
+                // the session template may keep these on from an earlier export by hand (report of 14/12/2026, 2.1)
+                template.ExportRevitMaterialParameters = false;
+                template.ExportRevitSchedules = false;
 #endif
 #if REVIT2027
                 // 2027: the user sets come from the document; written only during the export (the transaction is rolled back)

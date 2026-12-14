@@ -198,8 +198,7 @@ namespace BIMinFormation.Revit.Services
                 RunWithEntity = element is Autodesk.Revit.DB.Architecture.StairsRun && ModelReader.HasExportAs(element),
                 Level = (document.GetElement(element.LevelId) as Level)?.Name ?? "",
                 CurrentEntity = entity,
-                CurrentPredefined = ModelReader.Text(element, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE)
-                                    ?? (type == null ? null : ModelReader.Text(type, BuiltInParameter.IFC_EXPORT_PREDEFINEDTYPE_TYPE)),
+                CurrentPredefined = ModelReader.Predefined(element, type),
                 Origin = origin,
                 Recognition = state == null ? null : recognizer.Recognize(state, model),
             };

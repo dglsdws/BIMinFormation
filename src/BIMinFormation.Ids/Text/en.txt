@@ -473,6 +473,7 @@ Parâmetro '	Parameter '
 Sem especificação do Revit para 	No Revit specification type for 
 elemento de grupo: o Revit só muda 	element of a group: Revit only changes 
 preencha em Editar grupo ou desagrupe o elemento	fill it in Edit Group or ungroup the element
+um parâmetro Sim/Não do Revit só guarda sim ou não, não: 	a Revit Yes/No parameter holds only yes or no, not: 
 
 # src/BIMinFormation.Revit/Adapter/ProfileStorage.cs
 Perfil do projeto do BIMinFormation (JSON).	BIMinFormation project profile (JSON).

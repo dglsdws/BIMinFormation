@@ -390,7 +390,8 @@ namespace BIMinFormation.Revit.Adapter
                     return 1;
                 case StorageType.Integer:
                     int integer = parameter.Definition.GetDataType() == SpecTypeId.Boolean.YesNo
-                        ? (text == "true" || text == "1" ? 1 : text == "false" || text == "0" ? 0 : throw new FormatException(text))
+                        ? (text == "true" || text == "1" ? 1 : text == "false" || text == "0" ? 0
+                            : throw new FormatException(Tr.T("um parâmetro Sim/Não do Revit só guarda sim ou não, não: ") + text))
                         : int.Parse(text, NumberStyles.Integer, CultureInfo.InvariantCulture);
                     if (parameter.HasValue && parameter.AsInteger() == integer) return 0;
                     parameter.Set(integer);
@@ -466,13 +467,17 @@ namespace BIMinFormation.Revit.Adapter
             return changes;
         }
 
+        /// <summary>The parameters the exporter reads classification codes from: ClassificationCode, ClassificationCode(2)… (10).</summary>
+        private static readonly IReadOnlyList<string> ClassificationSlots =
+            new[] { "ClassificationCode" }.Concat(Enumerable.Range(2, 9).Select(i => "ClassificationCode(" + i + ")")).ToList();
+
         /// <summary>
         /// The ClassificationCode parameter for the system: the one that already holds it, else the first free one
         /// (ClassificationCode, ClassificationCode(2)…), else the first.
         /// </summary>
         public static string ClassificationSlot(Element element, string? system)
         {
-            var names = new[] { "ClassificationCode" }.Concat(Enumerable.Range(2, 9).Select(i => "ClassificationCode(" + i + ")")).ToList();
+            var names = ClassificationSlots;
             string? Value(string name) => element.LookupParameter(name)?.AsString() is { Length: > 0 } text ? text : null;
             if (system != null)
             {
@@ -516,9 +521,10 @@ namespace BIMinFormation.Revit.Adapter
                 }
             }
 
+            // in whichever slot Apply put it (report of 14/12/2026, 1.6: only the first slot was cleared)
             foreach (string code in action.ClassificationCodes)
             {
-                changes += ClearIf(element.LookupParameter("ClassificationCode"), code);
+                foreach (string slot in ClassificationSlots) changes += ClearIf(element.LookupParameter(slot), code);
             }
 
             return changes;

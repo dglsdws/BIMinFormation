@@ -698,7 +698,13 @@ namespace BIMinFormation.Revit.UI
 
             void Fit()
             {
-                int width = Math.Max(Px(40), panel.ClientSize.Width - panel.Padding.Horizontal - flow.Width - summary.Padding.Horizontal);
+                // the room the text really has (live test of 14/12/2026: cut again when the "mostrar só as pendentes" link
+                // took part of the bar, or when the tab was shown after its text was set): the text fills what the other
+                // controls of the bar leave, so its own width; before the first layout, the bar minus the visible others
+                int others = panel.Controls.Cast<Control>().Where(c => c != summary && c.Visible).Sum(c => c.Width);
+                int width = Math.Max(Px(40), summary.Width > 0 && summary.IsHandleCreated
+                    ? summary.ClientSize.Width - summary.Padding.Horizontal
+                    : panel.ClientSize.Width - panel.Padding.Horizontal - others - summary.Padding.Horizontal);
                 int text = string.IsNullOrEmpty(summary.Text) ? 0
                     : TextRenderer.MeasureText(summary.Text, summary.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height
                       + summary.Padding.Vertical;
@@ -710,6 +716,7 @@ namespace BIMinFormation.Revit.UI
             flow.SizeChanged += (s, e) => Fit();
             summary.TextChanged += (s, e) => Fit();
             summary.FontChanged += (s, e) => Fit();
+            summary.SizeChanged += (s, e) => Fit(); // a link shown beside it, the tab shown: the text has another width
             return panel;
         }
     }
