@@ -35,7 +35,7 @@ namespace BIMinFormation.Revit.UI
         };
         private readonly CheckBox _onlyRequested = new CheckBox
         {
-            Text = Tr.T("Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)"),
+            Text = ExportForm.CleanLabel,
             AutoSize = true,
         };
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoEllipsis = false };

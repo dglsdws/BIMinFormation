@@ -21,6 +21,18 @@ namespace BIMinFormation.Revit.UI
     {
         private static readonly string[] Schemas = { "", "IFC2X3", "IFC4", "IFC4X3_ADD2" };
 
+        /// <summary>
+        /// Name of the clean export option, the same here and in the settings. Revit 2026 cannot leave out a common set the
+        /// specifications do not ask for (no parameter template): it only turns the common sets off when none is asked for
+        /// (ExportSetup.CommonPropertySets), so the name does not promise "only what the specifications ask for" there.
+        /// </summary>
+        internal static string CleanLabel =>
+#if REVIT2027
+            Tr.T("Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)");
+#else
+            Tr.T("Exportar higienizado (sem os conjuntos internos, de material e de tabelas)");
+#endif
+
         private readonly ComboBox _schema = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(220) };
         private readonly CheckBox _clean = new CheckBox { AutoSize = true };
         private readonly ComboBox _view = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(220) };
@@ -64,7 +76,7 @@ namespace BIMinFormation.Revit.UI
             void ViewEnabled() => _view.Enabled = SchemaChoice is null or "IFC4";
             _schema.SelectedIndexChanged += (s, e) => ViewEnabled();
             ViewEnabled();
-            _clean.Text = Tr.T("Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)");
+            _clean.Text = CleanLabel;
             _clean.Checked = clean;
             _bases = bases.ToList();
             foreach (string name in _bases) _base.Items.Add(name);
@@ -104,7 +116,11 @@ namespace BIMinFormation.Revit.UI
             Row(Tr.T("Vista (IFC4):"), _view);
             Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Aqui a escolha vale para o IFC4; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na Design Transfer View."));
             Row("", _clean);
+#if REVIT2027
             Note(Tr.T("Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam."));
+#else
+            Note(Tr.T("O exportador do Revit 2026 não escolhe os conjuntos um a um: se alguma ficha pede um Pset_ comum, saem todos os Pset_ comuns. Ficam fora os conjuntos internos do Revit, de material e de tabelas, e os Pset_ comuns quando as fichas só pedem quantidades. A geometria e as informações obrigatórias ficam."));
+#endif
             Row(Tr.T("Configuração base:"), _base);
             string baseText = Tr.T("Coordenadas, fase, vista, nível de detalhe e o resto vêm da configuração escolhida (as do projeto, criadas na janela de exportação do Revit). O plugin define a versão, os conjuntos e as quantidades.");
             var baseNote = Note(baseText);

@@ -110,7 +110,11 @@ namespace BIMinFormation.Core.Fields
         /// </summary>
         public StandardParameter? Standard { get; internal set; }
 
-        /// <summary>The exporter's calculator for an empty property (its definition, plan I.19 Z4), or <c>null</c>.</summary>
+        /// <summary>
+        /// The exporter's calculator for an empty property (its definition, plan I.19 Z4) when it always writes a value
+        /// (<see cref="ExporterPsetEntry.CalculatorAlwaysWrites"/>), or <c>null</c>. One that reads a parameter that may be
+        /// empty (FireRatingCalculator) is left out: the line stays pending and can be typed.
+        /// </summary>
         public string? ExporterCalculator { get; internal set; }
 
         /// <summary>The value can be given in the window.</summary>
@@ -206,7 +210,7 @@ namespace BIMinFormation.Core.Fields
                     fields.Add(new EntityField
                     {
                         Standard = parameter,
-                        ExporterCalculator = definition?.Calculator,
+                        ExporterCalculator = definition?.CalculatorAlwaysWrites == true ? definition.Calculator : null,
                         // the exporter defines no such property in this schema: it never writes it in its standard set
                         ProvenNotWritten = parameter == null && map != null && definition == null,
                         Group = quantity ? FieldGroup.Quantities : FieldGroup.PropertySets,

@@ -34,6 +34,23 @@ namespace BIMinFormation.Exporter
         /// <summary>The calculator class that fills the value when the parameter is empty (only one that exists in the code).</summary>
         public string? Calculator { get; }
 
+        /// <summary>
+        /// Whether <see cref="Calculator"/> writes a value on every occurrence whatever the model holds. Read in the revit-ifc
+        /// code (Release_26 and Release_27): IsExternalCalculator falls back to the type function, the host and then false
+        /// (CategoryUtil.IsElementExternal); ReferenceCalculator to the type name. The other calculators read a parameter
+        /// or model data that may be empty: FireRatingCalculator reads the "Fire Rating" parameter and writes nothing without
+        /// it (measured on Snowdon, 2026: 10 of 25 door types left without Pset_DoorCommon.FireRating; usage test of
+        /// 15/12/2026). Neither writes on an element type.
+        /// </summary>
+        public bool CalculatorAlwaysWrites => Calculator is "IsExternalCalculator" or "ReferenceCalculator";
+
+        /// <summary>
+        /// Whether <see cref="Calculator"/> only reads parameters the plugin reads too, so an empty model means an empty IFC:
+        /// FireRatingCalculator reads <c>Pset_X.FireRating</c>, <c>FireRating</c> and "Fire Rating" (revit-ifc Release_26 and
+        /// Release_27), and the plugin reads those and the built-in (<see cref="ExporterBuiltIns"/>).
+        /// </summary>
+        public bool CalculatorOnlyReadsParameters => Calculator is "FireRatingCalculator";
+
         public IReadOnlyList<string> Entities { get; }
     }
 

@@ -114,11 +114,13 @@ namespace BIMinFormation.Exporter
         {
             if (!Calculated.TryGetValue((propertySet, property), out string? kind))
             {
-                // the exporter's own definition has a calculator for the empty parameter (e.g. IsExternalCalculator of
-                // Pset_WindowCommon.IsExternal): the same source the fields panel locks the line with (test report of 15/12/2026,
-                // the windows counted pending in Dados and "a conferir" in the pre-validation)
-                return schema != null && exporter != null && ExporterMap.For(exporter.Year)?.Property(schema, propertySet, property)?.Calculator != null
-                    ? Tr.T("calculado pelo exportador")
+                // the exporter's own definition has a calculator for the empty parameter that always writes (IsExternalCalculator
+                // of Pset_WindowCommon.IsExternal): the same source the fields panel locks the line with (test report of
+                // 15/12/2026, the windows counted pending in Dados and "a conferir" in the pre-validation). A calculator that
+                // reads a parameter (FireRatingCalculator) leaves the property out when it is empty: still pending.
+                var definition = schema != null && exporter != null ? ExporterMap.For(exporter.Year)?.Property(schema, propertySet, property) : null;
+                return definition?.CalculatorAlwaysWrites == true
+                    ? definition.Calculator == "ReferenceCalculator" ? Tr.T("calculado pelo exportador (o nome do tipo)") : Tr.T("calculado pelo exportador")
                     : null;
             }
 

@@ -634,6 +634,7 @@ namespace BIMinFormation.Revit.Adapter
                 var index = new ParameterIndex(type);
                 var sets = new Dictionary<string, Dictionary<string, PropertyState>>(StringComparer.Ordinal);
                 Collect(index.All, PropertySource.Type, sets);
+                CollectBuiltIns(type, PropertySource.Type, sets);
                 data = (index, sets);
                 session.Types[type.Id.IdValue()] = data;
             }
@@ -1314,6 +1315,7 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             Collect(own.All, PropertySource.Occurrence, sets);
+            CollectBuiltIns(element, PropertySource.Occurrence, sets);
             watch.Stop();
             if (_mapping != null)
             {
@@ -1381,6 +1383,47 @@ namespace BIMinFormation.Revit.Adapter
 
                 seen.Add(mapped.PropertySet + "\t" + mapped.Name + "\t" + source);
                 properties[mapped.Name] = new PropertyState(mapped.Name, PropertyKind.Single, dataType, new[] { value }, source);
+            }
+        }
+
+        private IReadOnlyList<(string Set, string Property, BuiltInParameter BuiltIn)>? _builtIns;
+
+        /// <summary>
+        /// Standard properties the exporter fills from a Revit built-in parameter when no parameter named <c>Pset_X.Prop</c> or
+        /// <c>Prop</c> has a value (<see cref="ExporterBuiltIns"/>: <c>FireRating</c> from "Classificação de incêndio"…), read
+        /// on the element as the exporter does (the type's go through <see cref="TypeData"/>). A set that does not apply to the
+        /// entity is dropped later with the others.
+        /// </summary>
+        private void CollectBuiltIns(Element element, PropertySource source, Dictionary<string, Dictionary<string, PropertyState>> sets)
+        {
+            if (_schema == null) return;
+            _builtIns ??= ExporterBuiltIns.All(_schema)
+                .Select(p => (p.Set, p.Property, Parsed: Enum.TryParse(p.BuiltIn, out BuiltInParameter builtIn) ? builtIn : BuiltInParameter.INVALID))
+                .Where(p => p.Parsed != BuiltInParameter.INVALID)
+                .Select(p => (p.Set, p.Property, p.Parsed))
+                .ToList();
+            var read = new Dictionary<BuiltInParameter, StateValue?>();
+            foreach (var (set, property, builtIn) in _builtIns)
+            {
+                if (sets.TryGetValue(set, out var existing) && existing.TryGetValue(property, out var known) && known.Values.Count > 0) continue;
+                if (!read.TryGetValue(builtIn, out var value))
+                {
+                    var parameter = element.get_Parameter(builtIn);
+                    value = parameter == null || !parameter.HasValue ? null : Value(parameter);
+                    // an empty text is not written (PropertyUtil.CreateLabelPropertyFromElement)
+                    if (value?.Text is { Length: 0 }) value = null;
+                    read[builtIn] = value;
+                }
+
+                if (value == null) continue;
+                if (!sets.TryGetValue(set, out var properties))
+                {
+                    properties = new Dictionary<string, PropertyState>(StringComparer.Ordinal);
+                    sets[set] = properties;
+                }
+
+                string? dataType = _dataTypeOf(set, property) ?? _schema.PropertySet(set)?.Property(property)?.DataType;
+                properties[property] = new PropertyState(property, PropertyKind.Single, dataType, new[] { value }, source);
             }
         }
 

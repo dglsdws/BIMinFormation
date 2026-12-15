@@ -164,6 +164,7 @@ namespace BIMinFormation.Core.Prevalidation
                     bySpecification[specification].Add(new ElementCheck(element, specification.Requirements.Facets
                         .Select(f => ZeroInPositive(f, element, schema)
                                      ?? NotWritten(f, element, schema, exporter)
+                                     ?? OnlyFromParameter(f, element, result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result, schema, exporter)
                                      ?? Check(f, result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result, schema, exporter))
                         .ToList()));
                 }
@@ -201,6 +202,28 @@ namespace BIMinFormation.Core.Prevalidation
         /// e.g. IfcWindowType.PartitioningType in 2027): it fails in the IFC whatever the model holds. The facet alone does not
         /// know the entity (<see cref="ValueOrigins"/>), so the element's entity is looked up here.
         /// </summary>
+        /// <summary>
+        /// An attribute the exporter writes only from its override parameter, with nothing of its own when it is empty: the
+        /// Description of an element (the generic IfcRoot line; NamingUtil.GetDescriptionOverride gets a null original).
+        /// Measured on Snowdon in Revit 2026 (usage test of 15/12/2026): 1078 walls without Description in the IFC, "a
+        /// conferir" in the pre-validation and pending in Dados. Name (Family:Type:Id), Tag (the id) and ObjectType have
+        /// a value of the exporter and stay "a conferir"; a specific line (IfcSpace, IfcSite…) is not this one.
+        /// </summary>
+        private static RequirementCheck? OnlyFromParameter(Facet facet, ElementState element, FacetResult? failure, IfcSchemaCatalog schema,
+            ExporterCatalog exporter)
+        {
+            if (!(facet is AttributeFacet { Name: SimpleValue name }) || failure == null
+                || failure.Reason != FailureReason.AttributeMissing && failure.Reason != FailureReason.AttributeEmpty
+                || name.Text != "Description")
+                return null;
+            var path = AttributePaths.Find(schema, element.Entity, name.Text, exporter.Year);
+            if (path == null || path.Kind != AttributePathKind.Override || path.Fallback != null
+                || !string.Equals(path.Entity, "IfcRoot", System.StringComparison.OrdinalIgnoreCase))
+                return null;
+            return new RequirementCheck(facet, CheckStatus.Fail, Label(facet),
+                Tr.T("vazio no modelo: o exportador só escreve a Description pelo parâmetro ") + string.Join(Tr.T(" ou "), path.Parameters));
+        }
+
         private static RequirementCheck? NotWritten(Facet facet, ElementState element, IfcSchemaCatalog schema, ExporterCatalog exporter)
         {
             if (!(facet is AttributeFacet { Name: SimpleValue { Text: { Length: > 0 } name } } attribute)
@@ -320,6 +343,14 @@ namespace BIMinFormation.Core.Prevalidation
                         return property.Value == null
                             ? new RequirementCheck(facet, CheckStatus.Unknown, label, calculated, byExporter: true)
                             : new RequirementCheck(facet, CheckStatus.Unknown, label, calculated + Tr.T("; confira o valor no IFC"));
+                    }
+
+                    // a calculator that only reads parameters the plugin read (FireRatingCalculator): nothing left to calculate
+                    // (usage test of 15/12/2026: the 10 door types without a fire rating were "a conferir", and absent in the IFC)
+                    if (property.PropertySet is SimpleValue readSet && property.BaseName is SimpleValue readProperty
+                        && ExporterMap.For(exporter.Year)?.Property(schema, readSet.Text, readProperty.Text) is { CalculatorOnlyReadsParameters: true })
+                    {
+                        return new RequirementCheck(facet, CheckStatus.Fail, label, Tr.T("vazio no modelo (o exportador só lê os parâmetros, e estão vazios)"));
                     }
 
                     return new RequirementCheck(facet, CheckStatus.Unknown, label, Tr.T("vazio no modelo; o exportador pode calcular"));

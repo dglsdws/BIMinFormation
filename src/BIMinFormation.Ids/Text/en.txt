@@ -209,6 +209,7 @@ tipo predefinido	predefined type
  no 	 on the 
  não escreve 	 does not write 
  não grava 	 does not write 
+ ou 	 or 
 (restrição)	(restriction)
 (sem nome)	(no name)
 : medida positiva, o exportador não escreve zero	: positive measure, the exporter does not write zero
@@ -246,6 +247,8 @@ tipo de dado diferente	different data type
 tipo predefinido diferente	different predefined type
 valor 	value 
 valor fora do pedido	value outside what is required
+vazio no modelo (o exportador só lê os parâmetros, e estão vazios)	empty in the model (the exporter only reads the parameters, and they are empty)
+vazio no modelo: o exportador só escreve a Description pelo parâmetro 	empty in the model: the exporter only writes Description from the parameter 
 vazio no modelo; o exportador pode calcular	empty in the model; the exporter may calculate it
 
 # src/BIMinFormation.Core/Profile/ProfileStatus.cs
@@ -640,7 +643,6 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
  no tipo (vale para todos os elementos do tipo)	 on the type (applies to every element of the type)
  não define esta propriedade em 	 does not define this property in 
  não é de texto	 is not text
- ou 	 or 
  que o exportador cria para ele não recebe este valor.	 the exporter creates for it does not receive this value.
  só no tipo da família, e este elemento não tem tipo no Revit.	 only on the family type, and this element has no type in Revit.
 ": o valor vem de lá. Desfaça o vínculo para digitar.	": the value comes from it. Undo the link to type.
@@ -922,8 +924,10 @@ Configuração base:	Base configuration:
 Coordenadas, fase, vista, nível de detalhe e o resto vêm da configuração escolhida (as do projeto, criadas na janela de exportação do Revit). O plugin define a versão, os conjuntos e as quantidades.	Coordinates, phase, view, level of detail and the rest come from the chosen configuration (the project ones, created in the Revit export window). The plugin sets the version, the property sets and the quantities.
 Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam.	Keeps in the IFC only the Pset_ and Qto_ the specifications ask for or that are filled in the model, without the Revit internal, material and schedule sets. The geometry and the mandatory information stay.
 Exportar	Export
+Exportar higienizado (sem os conjuntos internos, de material e de tabelas)	Clean export (without Revit's internal, material and schedule sets)
 Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)	Clean export (only the Pset_ and Qto_ the specifications ask for)
 O arquivo já existe. Substituir?	The file already exists. Replace it?
+O exportador do Revit 2026 não escolhe os conjuntos um a um: se alguma ficha pede um Pset_ comum, saem todos os Pset_ comuns. Ficam fora os conjuntos internos do Revit, de material e de tabelas, e os Pset_ comuns quando as fichas só pedem quantidades. A geometria e as informações obrigatórias ficam.	The Revit 2026 exporter does not pick sets one by one: if any specification asks for a common Pset_, every common Pset_ goes out. Revit's internal, material and schedule sets stay out, and so do the common Pset_ when the specifications only ask for quantities. Geometry and mandatory information stay.
 Opções avançadas abre a janela de exportação do Revit.	Advanced options opens the Revit export window.
 Opções avançadas...	Advanced options...
 Os vínculos só saem pelas Opções avançadas.	Linked files are only exported through Advanced options.
