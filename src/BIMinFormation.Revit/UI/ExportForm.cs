@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using BIMinFormation.Ids;
+using ComboBox = System.Windows.Forms.ComboBox;
+using Form = System.Windows.Forms.Form;
+using TextBox = System.Windows.Forms.TextBox;
+
+namespace BIMinFormation.Revit.UI
+{
+    /// <summary>
+    /// Export IFC window (plan, I.27): IFC version (the target schema of the profile), clean export (the "only what the
+    /// specifications ask for" option of the profile), base configuration (a configuration of the Revit export window saved
+    /// in the project; the plugin decides only version, sets and quantities) and the file. "Advanced options..." opens the
+    /// Revit window with the plugin configuration, as the button did before.
+    /// </summary>
+    internal sealed class ExportForm : Form
+    {
+        private static readonly string[] Schemas = { "", "IFC2X3", "IFC4", "IFC4X3_ADD2" };
+
+        private readonly ComboBox _schema = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(220) };
+        private readonly CheckBox _clean = new CheckBox { AutoSize = true };
+        private readonly ComboBox _view = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(220) };
+        private readonly ComboBox _base = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+        private readonly TextBox _path = new TextBox { Dock = DockStyle.Fill };
+        private readonly List<string> _bases;
+
+        /// <summary>Target schema chosen (<c>null</c> = automatic, from the .ids).</summary>
+        public string? SchemaChoice => _schema.SelectedIndex <= 0 ? null : Schemas[_schema.SelectedIndex];
+
+        /// <summary>IFC4 in the Reference View instead of the Design Transfer View (plan, I.29).</summary>
+        public bool ReferenceView => _view.SelectedIndex == 1;
+
+        /// <summary>Clean export: only the standard sets and quantities the specifications ask for.</summary>
+        public bool Clean => _clean.Checked;
+
+        /// <summary>Base configuration chosen.</summary>
+        public string BaseName => _base.SelectedIndex >= 0 ? _bases[_base.SelectedIndex] : _bases[0];
+
+        /// <summary>The IFC file to write.</summary>
+        public string FilePath { get; private set; } = "";
+
+        /// <summary>The user asked for the Revit export window instead.</summary>
+        public bool Advanced { get; private set; }
+
+        /// <param name="bases">Configurations saved in the project; the plugin one first.</param>
+        /// <param name="asksLinks">Whether a base configuration asks for the linked files (they only go out by the Advanced options).</param>
+        public ExportForm(string? schema, bool referenceView, bool clean, IReadOnlyList<string> bases, string chosenBase, string path,
+            Func<string, bool> asksLinks)
+        {
+            UiKit.Setup(this, Tr.T("BIMinFormation — Exportar IFC"), new Size(760, 580));
+            StartPosition = FormStartPosition.CenterParent;
+            MinimizeBox = false;
+
+            _schema.Items.AddRange(new object[] { Tr.T("Automático (dos .ids)"), "IFC2X3", "IFC4", "IFC4X3_ADD2" });
+            _schema.SelectedIndex = Math.Max(0, Array.IndexOf(Schemas, schema ?? ""));
+            _view.Items.AddRange(new object[] { "Design Transfer View", "Reference View" });
+            _view.SelectedIndex = referenceView ? 1 : 0;
+            // only IFC4 has the two views in the Revit exporter: IFC2X3 goes out in the Coordination View 2.0, IFC 4.3 in its
+            // only view (automatic may be IFC4, so the choice stays open there)
+            void ViewEnabled() => _view.Enabled = SchemaChoice is null or "IFC4";
+            _schema.SelectedIndexChanged += (s, e) => ViewEnabled();
+            ViewEnabled();
+            _clean.Text = Tr.T("Exportar higienizado");
+            _clean.Checked = clean;
+            _bases = bases.ToList();
+            foreach (string name in _bases) _base.Items.Add(name);
+            _base.SelectedIndex = Math.Max(0, _bases.IndexOf(chosenBase));
+            _path.Text = path;
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(UiKit.Px(10)), AutoScroll = true };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(150)));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(140)));
+            var notes = new List<Label>();
+
+            void Row(string label, Control control, Control? extra = null)
+            {
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiKit.Px(32)));
+                layout.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
+                layout.Controls.Add(control);
+                layout.Controls.Add(extra ?? new Label());
+            }
+
+            Label Note(string text)
+            {
+                // the explanation right under the choice it describes, wrapped in the width of the column
+                var note = new Label { Text = text, AutoSize = true, ForeColor = UiKit.Muted, Margin = UiKit.Px(3, 0, 3, 10) };
+                notes.Add(note);
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                layout.Controls.Add(new Label());
+                layout.Controls.Add(note);
+                layout.Controls.Add(new Label());
+                return note;
+            }
+
+            Row(Tr.T("Versão IFC:"), _schema);
+            Note(Tr.T("Automático usa o esquema que os .ids pedem. A versão é a mesma das Configurações e vale para o projeto."));
+            Row(Tr.T("Vista (IFC4):"), _view);
+            Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Só o IFC4 tem as duas no exportador do Revit; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na única vista que ele tem."));
+            Row("", _clean);
+            Note(Tr.T("Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam."));
+            Row(Tr.T("Configuração base:"), _base);
+            string baseText = Tr.T("Coordenadas, fase, vista, nível de detalhe e o resto vêm da configuração escolhida (as do projeto, criadas na janela de exportação do Revit). O plugin define a versão, os conjuntos e as quantidades.");
+            var baseNote = Note(baseText);
+            // the note follows the base chosen (live test of 14/12/2026: it was computed only for the base at open)
+            void BaseNote() => baseNote.Text = baseText + (asksLinks(BaseName) ? " " + Tr.T("Os vínculos só saem pelas Opções avançadas.") : "");
+            _base.SelectedIndexChanged += (s, e) => BaseNote();
+            BaseNote();
+            Row(Tr.T("Arquivo:"), _path, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickFile()));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(new Label());
+            layout.Resize += (s, e) =>
+            {
+                int width = Math.Max(UiKit.Px(200), layout.ClientSize.Width - UiKit.Px(320));
+                foreach (var note in notes) note.MaximumSize = new Size(width, 0);
+            };
+
+            var export = UiKit.PrimaryButton(Tr.T("Exportar"), (s, e) => Confirm(), 110);
+            var cancel = UiKit.Button(Tr.T("Cancelar"), (s, e) => Close());
+            var advanced = UiKit.Button(Tr.T("Opções avançadas..."), (s, e) =>
+            {
+                Advanced = true;
+                DialogResult = DialogResult.OK;
+                Close();
+            }, 150);
+            Controls.Add(layout);
+            Controls.Add(UiKit.Footer(new Label { Text = Tr.T("Opções avançadas abre a janela de exportação do Revit.") }, advanced, cancel, export));
+            AcceptButton = export;
+            CancelButton = cancel;
+        }
+
+        private void PickFile()
+        {
+            string current = _path.Text.Trim().Trim('"');
+            using var picker = new SaveFileDialog
+            {
+                Title = Tr.T("Arquivo IFC"),
+                Filter = Tr.T("Arquivos IFC (*.ifc)|*.ifc"),
+                FileName = current.Length > 0 ? Path.GetFileName(current) : "",
+                InitialDirectory = current.Length > 0 && Directory.Exists(Path.GetDirectoryName(current)) ? Path.GetDirectoryName(current) : "",
+                OverwritePrompt = true,
+            };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            _path.Text = picker.FileName;
+        }
+
+        private void Confirm()
+        {
+            string path = _path.Text.Trim().Trim('"');
+            try
+            {
+                if (path.Length == 0 || Path.GetFileNameWithoutExtension(path).Length == 0) throw new ArgumentException(Tr.T("escolha o arquivo IFC."));
+                if (!path.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase)) path += ".ifc";
+                path = Path.GetFullPath(path);
+                string? folder = Path.GetDirectoryName(path);
+                if (folder == null || !Directory.Exists(folder)) throw new ArgumentException(Tr.T("a pasta não existe: ") + folder);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                MessageBox.Show(this, Tr.T("Arquivo inválido: ") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (File.Exists(path) && MessageBox.Show(this, Tr.T("O arquivo já existe. Substituir?") + Environment.NewLine + path, Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            FilePath = path;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+    }
+}

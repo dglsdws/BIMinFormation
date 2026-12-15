@@ -90,13 +90,54 @@ namespace BIMinFormation.Exporter
         /// </summary>
         public string? Cause { get; }
 
+        /// <summary>
+        /// IfcSite: the parameters the exporter reads on the model element that becomes the site (option <c>element=</c>; the
+        /// first element exported as IfcSite, e.g. a family of the Site category, or a topography surface). Empty otherwise.
+        /// Which wins with both filled is <see cref="ElementOrder"/>.
+        /// </summary>
+        public IReadOnlyList<string> ElementParameters { get; }
+
+        /// <summary>
+        /// Option <c>elementorder=</c> of a site line: <c>project</c> (default; the Project Information parameters in
+        /// <see cref="Parameters"/> win, SiteExporter.ExportSiteBase), <c>first</c> (the element's win: IFCInstanceExporter.SetRoot
+        /// reads its IfcName again after the site name) or <c>only</c> (the Project Information ones are lost: SetRoot passes
+        /// null as the original Description).
+        /// </summary>
+        public string ElementOrder { get; }
+
+        /// <summary>
+        /// For a site read on a model element (<see cref="ElementParameters"/>): the path of the element's own parameters. The
+        /// Project Information ones go in <see cref="ProjectParameters"/> (read first) or, with <c>elementorder=first</c>, in
+        /// the fallback (<c>project:SiteName</c>, read after). The Name empty is then the element's IFC name (<c>ifcname</c>,
+        /// "Family:Type:Id"), not "Default".
+        /// </summary>
+        public AttributePath ForElement()
+        {
+            if (ElementParameters.Count == 0) return this;
+            string? fallback = Attribute == "Name" ? "ifcname" : null;
+            if (ElementOrder == "first") fallback = "project:" + string.Join(",", Parameters) + (fallback != null ? "|" + fallback : "");
+            return new AttributePath(Entity, Attribute, Kind, ElementParameters, FirstYear, LastYear, fallback, Schemas, Spec, OnType, TypeObject,
+                ReadsOriginal, From, Cause) { ProjectParameters = ElementOrder == "project" ? Parameters : new string[0] };
+        }
+
+        /// <summary>The same line with another fallback (the rest of a <c>project:</c> fallback).</summary>
+        public AttributePath WithFallback(string? fallback) =>
+            new AttributePath(Entity, Attribute, Kind, Parameters, FirstYear, LastYear, fallback, Schemas, Spec, OnType, TypeObject,
+                ReadsOriginal, From, Cause, ElementParameters, ElementOrder) { ProjectParameters = ProjectParameters };
+
+        /// <summary>The Project Information parameters read before the element's (<see cref="ForElement"/>); empty otherwise.</summary>
+        public IReadOnlyList<string> ProjectParameters { get; private set; } = new string[0];
+
         public int FirstYear { get; }
         public int LastYear { get; }
 
         internal AttributePath(string entity, string attribute, AttributePathKind kind, IReadOnlyList<string> parameters, int firstYear,
             int lastYear, string? fallback, IReadOnlyCollection<string>? schemas, string? spec, bool onType = false, string? typeObject = null,
-            bool readsOriginal = false, string? from = null, string? cause = null)
+            bool readsOriginal = false, string? from = null, string? cause = null, IReadOnlyList<string>? elementParameters = null,
+            string elementOrder = "project")
         {
+            ElementParameters = elementParameters ?? new string[0];
+            ElementOrder = elementOrder;
             ReadsOriginal = readsOriginal;
             From = from;
             Cause = cause;
@@ -211,6 +252,8 @@ namespace BIMinFormation.Exporter
                 int first = int.Parse(years[0]);
                 int last = years.Length > 1 ? int.Parse(years[1]) : first;
                 string? fallback = null, spec = null, typeObject = null, from = null, cause = null;
+                string[]? element = null;
+                string elementOrder = "project";
                 bool onType = false, readsOriginal = false;
                 IReadOnlyCollection<string>? schemas = null;
                 foreach (string option in f.Skip(5))
@@ -225,6 +268,8 @@ namespace BIMinFormation.Exporter
                         case "spec": spec = value; break;
                         case "on" when value == "type": onType = true; break;
                         case "typeobject": typeObject = value; break;
+                        case "element" when kind == AttributePathKind.Override: element = value.Split(','); break;
+                        case "elementorder" when value is "project" or "first" or "only": elementOrder = value; break;
                         case "read" when value == "original": readsOriginal = true; break;
                         case "from" when kind == AttributePathKind.Exporter: from = value.Replace('_', ' '); break;
                         case "cause" when kind == AttributePathKind.None
@@ -237,7 +282,7 @@ namespace BIMinFormation.Exporter
 
                 var parameters = f[3] == "-" ? new string[0] : f[3].Split(',');
                 paths.Add(new AttributePath(f[0], f[1], kind, parameters, first, last, fallback, schemas, spec, onType, typeObject, readsOriginal,
-                    from, cause));
+                    from, cause, element, elementOrder));
             }
 
             return paths;

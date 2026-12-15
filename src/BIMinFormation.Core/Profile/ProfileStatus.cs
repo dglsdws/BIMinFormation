@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -46,7 +47,7 @@ namespace BIMinFormation.Core.Profile
         {
             if (string.IsNullOrWhiteSpace(profile.IdsFolder))
             {
-                return Fail(Tr.T("Escolha a fonte dos .ids recebidos do contratante: um arquivo ou uma pasta."));
+                return WithoutIds(profile, exporter);
             }
 
             if (!Directory.Exists(profile.IdsFolder))
@@ -162,6 +163,32 @@ namespace BIMinFormation.Core.Profile
                 IfcSchemaVersion.Ifc4 => "IFC4",
                 _ => "IFC4X3_ADD2",
             };
+
+        /// <summary>
+        /// No source (plan, I.28): the plugin works without .ids, with every field of the IFC and nothing required. An empty
+        /// library; the schema chosen or, when none, the newest this Revit exports in full.
+        /// </summary>
+        private static ProfileStatus WithoutIds(ProjectProfile profile, ExporterCatalog exporter)
+        {
+            var messages = new List<string>();
+            IfcSchemaVersion? schema = profile.Schema;
+            if (profile.TargetSchema != null && schema == null)
+            {
+                messages.Add(Tr.T("Esquema alvo do perfil inválido: ") + profile.TargetSchema + ".");
+            }
+
+            schema ??= Automatic(((IfcSchemaVersion[])Enum.GetValues(typeof(IfcSchemaVersion))).ToList(), exporter);
+            if (!exporter.CanExport(schema.Value))
+            {
+                messages.Add(Tr.T("O exportador do Revit ") + exporter.Year + " (" + exporter.ExporterVersion + Tr.T(") não exporta ")
+                             + Name(schema.Value) + ".");
+            }
+
+            string summary = Tr.T("Sem .ids: todos os campos do IFC, nada exigido. ") + Name(schema.Value) + "."
+                             + Tr.T(" Para conferir o modelo contra .ids recebidos, escolha a fonte.");
+            return new ProfileStatus(messages.Count > 0 ? StatusLevel.Warning : StatusLevel.Ok, summary, messages,
+                IdsLibrary.LoadFiles(Array.Empty<string>()), schema);
+        }
 
         private static ProfileStatus Fail(string message) =>
             new ProfileStatus(StatusLevel.Error, message, new[] { message }, null, null);

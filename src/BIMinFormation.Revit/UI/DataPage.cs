@@ -77,11 +77,30 @@ namespace BIMinFormation.Revit.UI
                 Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 Padding = UiKit.Px(4, 4, 4, 4),
             };
-            panel.Controls.Add(StatusStyle.ListLegend());
+            panel.Controls.Add(_legend);
             panel.Controls.Add(_total);
             // a long total wraps in a narrow list instead of being cut
             panel.Resize += (s, e) => _total.MaximumSize = new System.Drawing.Size(Math.Max(UiKit.Px(60), panel.ClientSize.Width - UiKit.Px(12)), 0);
             return panel;
+        }
+
+        private readonly Label _legend = StatusStyle.ListLegend();
+
+        /// <summary>The context has specifications (<see cref="IdsMode"/>); the Visible of a control in a hidden tab is false.</summary>
+        private bool _hasIds = true;
+
+        /// <summary>
+        /// Without .ids nothing is pending (plan, I.28): the legend, "Só os pendentes" and "Colorir a vista" are hidden; they
+        /// come back with the .ids.
+        /// </summary>
+        protected void IdsMode(Services.PluginContext context, CheckBox onlyPending)
+        {
+            bool has = _hasIds = context.Library.Specifications.Count > 0;
+            if (!has && onlyPending.Checked) onlyPending.Checked = false;
+            onlyPending.Visible = _legend.Visible = has;
+            // the view is colored by pendencies: without .ids there is nothing to color (a view already colored keeps
+            // "Tirar as cores" to clean it)
+            if (_colorButton != null) _colorButton.Visible = has || _colorButton.Text != Ids.Tr.T("Colorir a vista");
         }
 
         /// <summary>Total of pendencies of the tab, under the legend of the list (<see cref="ListFooter"/>).</summary>
@@ -109,6 +128,7 @@ namespace BIMinFormation.Revit.UI
             if (_colorButton == null) return;
             bool on = coloring != null && _colorButton.Tag is DataTab mine ? coloring == mine : false;
             _colorButton.Text = on ? Ids.Tr.T("Tirar as cores") : Ids.Tr.T("Colorir a vista");
+            if (!on && !_hasIds) _colorButton.Visible = false; // colors taken off without .ids: nothing left to do
         }
 
         /// <summary>The colors of the items of this tab (red pending, green ok); <c>null</c> = the tab does not color the view.</summary>

@@ -69,6 +69,7 @@ namespace BIMinFormation.Revit.UI
             split.Panel1.Controls.Add(_tree);
             split.Panel1.Controls.Add(ListFooter());
             split.Panel1.Controls.Add(_onlyPending);
+            IdsMode(context, _onlyPending);
             split.Panel1.Controls.Add(searchRow);
             split.Panel2.Controls.Add(_panel);
             Controls.Add(split);
@@ -157,7 +158,7 @@ namespace BIMinFormation.Revit.UI
                 var root = SpatialService.Tree(_document);
                 // what the .ids still ask of each item: storeys and spaces from the model, site and building from Project Information
                 _pending = Pendencies.Of(_document, _context);
-                _site = Pendencies.ProjectLevel(_document, _context, Adapter.ModelReader.SiteSuffix);
+                _site = Pendencies.ProjectLevel(_document, _context, Adapter.ModelReader.SiteSuffix); // also from a site element
                 _building = Pendencies.ProjectLevel(_document, _context, "");
                 _all = Flatten(root).ToList();
                 if (Add(root) is { } top) _tree.Nodes.Add(top);
@@ -288,6 +289,7 @@ namespace BIMinFormation.Revit.UI
         {
             _context = context;
             _panel.SetContext(context);
+            IdsMode(context, _onlyPending);
         }
 
         /// <summary>The level or space chosen (site and building are Project Information: nothing to select in the view).</summary>

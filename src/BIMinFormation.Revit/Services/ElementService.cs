@@ -50,7 +50,8 @@ namespace BIMinFormation.Revit.Services
             var model = ModelCache.Read(document, context);
             var keep = only == null || only.Count == 0 ? null : new HashSet<long>(only.Select(i => i.IdValue()));
             var items = new List<ElementItem>();
-            foreach (var element in ModelReader.ModelElements(document))
+            // the site element goes out only as the IfcSite in 2026 and IFC2x3 (it is in the Spatial Elements; plan phase D)
+            foreach (var element in ModelReader.ProductElements(document, ModelReader.ModelElements(document), context.Schema))
             {
                 if (element is SpatialElement || keep != null && !keep.Contains(element.Id.IdValue())) continue;
                 items.Add(Item(document, context, model, element));
@@ -113,6 +114,13 @@ namespace BIMinFormation.Revit.Services
 
             return result;
         }
+
+        /// <summary>
+        /// The selection as the Elements list sees it: groups expanded and only what the list shows (a link, a room or a
+        /// dimension selected left "Só os selecionados no Revit (2)" checked over an empty list; live test of 14/12/2026).
+        /// </summary>
+        public static List<ElementId> ListSelection(Document document, ICollection<ElementId> selection) =>
+            ExpandGroups(document, selection).Where(id => IsListElement(document, id)).ToList();
 
         /// <summary>
         /// An element of the model that is in the list of the Elements (not a space, level, type or annotation): a selection

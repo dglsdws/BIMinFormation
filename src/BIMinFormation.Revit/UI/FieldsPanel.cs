@@ -208,7 +208,34 @@ namespace BIMinFormation.Revit.UI
         internal Action<PluginContext>? ContextChanged;
 
         /// <summary>The context with a new profile (a link saved or undone, here or in another tab, or Ctrl+Z).</summary>
-        internal void SetContext(PluginContext context) => _context = context;
+        internal void SetContext(PluginContext context)
+        {
+            bool had = _context.Library.Specifications.Count > 0;
+            _context = context;
+            if (had == (context.Library.Specifications.Count > 0)) return;
+            _filterFromOther = true; // the .ids came or went (Settings): neither saved nor passed to the other panels
+            try
+            {
+                IdsMode();
+            }
+            finally
+            {
+                _filterFromOther = false;
+            }
+        }
+
+        /// <summary>
+        /// Without .ids nothing is required (plan, I.28): every field, the other filters off; the setting stays, and comes
+        /// back with the .ids.
+        /// </summary>
+        private void IdsMode()
+        {
+            bool none = _context.Library.Specifications.Count == 0;
+            _required.Enabled = _pending.Enabled = !none;
+            if (none) _all.Checked = true;
+            else SetFilter(PluginSettings.Load().FieldFilter);
+            _tips.SetToolTip(_required, UiKit.Wrap(none ? Tr.T("Sem .ids configurado, nada é exigido.") : null));
+        }
 
         /// <summary>A line above the footer: a notice of the window and, optionally, a button (e.g. "Mostrar todos").</summary>
         private readonly FlowLayoutPanel _notice = new FlowLayoutPanel
@@ -284,7 +311,7 @@ namespace BIMinFormation.Revit.UI
 
         private void OtherFilterChosen(string filter)
         {
-            if (IsDisposed || filter == FilterName) return;
+            if (IsDisposed || filter == FilterName || !_required.Enabled) return;
             _filterFromOther = true;
             try
             {
@@ -296,8 +323,16 @@ namespace BIMinFormation.Revit.UI
             }
         }
 
-        private void SetFilter(string filter) =>
-            (filter == "all" ? _all : filter == "pending" ? _pending : _required).Checked = true;
+        /// <summary>
+        /// The three set one by one: in the constructor they are not in the same bar yet, so checking one did not uncheck
+        /// "Exigidos" (it stayed painted as chosen beside "Todos" until the next click; live test of 14/12/2026).
+        /// </summary>
+        private void SetFilter(string filter)
+        {
+            var chosen = filter == "all" ? _all : filter == "pending" ? _pending : _required;
+            chosen.Checked = true;
+            foreach (var other in new[] { _required, _pending, _all }) if (other != chosen) other.Checked = false;
+        }
 
         /// <param name="rebuild">Reads the entity again after Apply.</param>
         /// <param name="writesTo">Footer text: where Apply writes (e.g. Manage → Project Information).</param>
@@ -318,8 +353,10 @@ namespace BIMinFormation.Revit.UI
             _required.Text = Tr.T("Exigidos");
             _pending.Text = Tr.T("Pendentes");
             _all.Text = Tr.T("Todos");
-            _tips.SetToolTip(_pending, Tr.T("Só o que os .ids exigem e ainda não está atendido (vazio, inválido ou proibido)."));
+            _tips.SetToolTip(_pending, UiKit.Wrap(Tr.T("Só o que os .ids exigem e ainda não está atendido (vazio, inválido ou proibido).")));
             SetFilter(PluginSettings.Load().FieldFilter);
+            IdsMode();
+
             _required.CheckedChanged += (s, e) => FilterChanged(_required);
             _pending.CheckedChanged += (s, e) => FilterChanged(_pending);
             _all.CheckedChanged += (s, e) => FilterChanged(_all);
@@ -331,7 +368,7 @@ namespace BIMinFormation.Revit.UI
             filter.Controls.Add(UiKit.Segmented(_required, _pending, _all));
             _search.Margin = UiKit.Px(0, 2, 12, 0);
             filter.Controls.Add(_search);
-            _tips.SetToolTip(_search, SearchTip);
+            _tips.SetToolTip(_search, UiKit.Wrap(SearchTip));
             // typing waits a moment before rebuilding the lines (hundreds of fields in Todos)
             _search.TextChanged += (s, e) => { _searchDelay.Stop(); _searchDelay.Start(); };
             _searchDelay.Tick += (s, e) => { _searchDelay.Stop(); Fill(); };
@@ -351,7 +388,7 @@ namespace BIMinFormation.Revit.UI
             pasteMenu.Items.Add(_pasteItem);
             pasteMenu.Items.Add(_pasteSpecialItem);
             _paste = UiKit.MenuButton(Tr.T("Colar ▾"), pasteMenu, 80);
-            _tips.SetToolTip(_copy, Tr.T("Copia os valores preenchidos deste item (sem o que é só leitura, escrito pelo exportador ou vinculado)."));
+            _tips.SetToolTip(_copy, UiKit.Wrap(Tr.T("Copia os valores preenchidos deste item (sem o que é só leitura, escrito pelo exportador ou vinculado).")));
             _copy.Margin = UiKit.Px(0, 0, 0, 2);
             _paste.Margin = UiKit.Px(6, 0, 0, 2);
             filter.Controls.Add(_copy);
@@ -398,7 +435,7 @@ namespace BIMinFormation.Revit.UI
                     }
                 }
             };
-            _tips.SetToolTip(_copyGuid, Tr.T("Copia o GlobalId para a área de transferência."));
+            _tips.SetToolTip(_copyGuid, UiKit.Wrap(Tr.T("Copia o GlobalId para a área de transferência.")));
             _headerRight.Controls.Add(_specsLabel);
             _headerRight.Controls.Add(_guidLabel);
             _headerRight.Controls.Add(_copyGuid);
@@ -824,7 +861,7 @@ namespace BIMinFormation.Revit.UI
             _specsTip = specs.Count == 0
                 ? Tr.T("Nenhuma ficha dos .ids vale para o ") + entity + Tr.T(": os campos abaixo saem no IFC como estão.")
                 : specs.Count + Tr.T(" ficha(s) dos .ids valem para o ") + entity + ": " + string.Join(", ", specs.Select(s => s.Name));
-            _tips.SetToolTip(_specsLabel, _specsTip);
+            _tips.SetToolTip(_specsLabel, UiKit.Wrap(_specsTip));
             bool single = _view.Members == null && _view.Target != null;
             _guidLabel.Visible = single;
             _copyGuid.Visible = single && _view.GlobalId != null;
@@ -902,7 +939,11 @@ namespace BIMinFormation.Revit.UI
             }
 
             ShowSummary(pending, _view.Specifications.Count > 0);
+            RefreshApply();
         }
+
+        /// <summary>Apply in the accent color only with something to write (a value typed, a link, the classification).</summary>
+        internal void RefreshApply() => UiKit.Emphasize(_apply, HasChanges);
 
         /// <summary>
         /// The situation of the entity shown above the fields, with the legend of the lists (the Project window, which has no
@@ -1209,8 +1250,8 @@ namespace BIMinFormation.Revit.UI
             var state = LinkState(_grid.CurrentRow?.Tag as FieldItem);
             _link.Text = state.CanUnlink ? Tr.T("Desvincular") : Tr.T("Vincular...");
             _link.Enabled = state.CanUnlink || state.CanLink;
-            _tips.SetToolTip(_link, state.CanUnlink ? Tr.T("Desfaz o vínculo desta linha (vale ao Aplicar).")
-                : state.Why != null ? state.Why + "\n" + LinkTip : LinkTip);
+            _tips.SetToolTip(_link, UiKit.Wrap(state.CanUnlink ? Tr.T("Desfaz o vínculo desta linha (vale ao Aplicar).")
+                : state.Why != null ? state.Why + "\n" + LinkTip : LinkTip));
         }
 
         private void LinkButtonClick()

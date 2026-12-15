@@ -587,6 +587,19 @@ namespace BIMinFormation.Revit.UI
             void Repaint()
             {
                 var theme = Theme;
+                if (button.Enabled && Quiet.TryGetValue(button, out _))
+                {
+                    // nothing to do yet (Apply with nothing typed): drawn as an ordinary button
+                    button.FlatAppearance.BorderSize = 1;
+                    button.FlatAppearance.BorderColor = theme.IsDark ? theme.Border : SystemColors.ControlDark;
+                    button.BackColor = theme.IsDark ? theme.Button : SystemColors.Control;
+                    button.ForeColor = theme.IsDark ? theme.Text : SystemColors.ControlText;
+                    button.FlatAppearance.MouseOverBackColor = theme.IsDark ? theme.Hover : SystemColors.ControlLight;
+                    button.FlatAppearance.MouseDownBackColor = theme.IsDark ? theme.Hover : SystemColors.ControlLight;
+                    return;
+                }
+
+                button.FlatAppearance.BorderSize = 0;
                 button.BackColor = button.Enabled ? theme.Accent : theme.IsDark ? theme.Button : SystemColors.ControlLight;
                 button.ForeColor = button.Enabled ? theme.AccentText : theme.DisabledText;
                 button.FlatAppearance.MouseOverBackColor = Color.FromArgb(9, 92, 136);
@@ -595,7 +608,26 @@ namespace BIMinFormation.Revit.UI
 
             button.EnabledChanged += (s, e) => Repaint();
             HookDisabled(button);
+            PrimaryRepaints.AddOrUpdate(button, Repaint);
             AddSelfPainted(button, Repaint);
+        }
+
+        private static readonly ConditionalWeakTable<Button, Action> PrimaryRepaints = new ConditionalWeakTable<Button, Action>();
+
+        /// <summary>Primary buttons drawn as ordinary ones for now (<see cref="Emphasize"/>).</summary>
+        private static readonly ConditionalWeakTable<Button, object> Quiet = new ConditionalWeakTable<Button, object>();
+
+        /// <summary>
+        /// A primary button in the accent color only when there is something to do (Apply with a change typed; plan, item 2
+        /// of the usability adjustments); otherwise an ordinary button, still enabled.
+        /// </summary>
+        public static void Emphasize(Button button, bool emphasize)
+        {
+            bool quiet = Quiet.TryGetValue(button, out _);
+            if (quiet == !emphasize) return;
+            if (emphasize) Quiet.Remove(button);
+            else Quiet.AddOrUpdate(button, button);
+            if (PrimaryRepaints.TryGetValue(button, out var repaint)) repaint();
         }
 
         /// <summary>
@@ -634,6 +666,35 @@ namespace BIMinFormation.Revit.UI
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, string lParam);
+
+        /// <summary>
+        /// A long text broken into lines of about <paramref name="width"/> characters: a WinForms tooltip does not wrap and
+        /// went across the whole screen (Settings, usage test in 2026 of 14/12/2026).
+        /// </summary>
+        public static string? Wrap(string? text, int width = 90)
+        {
+            if (text == null) return null;
+            var lines = new System.Text.StringBuilder();
+            int length = 0;
+            foreach (var word in text.Split(' '))
+            {
+                if (length > 0 && length + 1 + word.Length > width)
+                {
+                    lines.Append('\n');
+                    length = 0;
+                }
+                else if (length > 0)
+                {
+                    lines.Append(' ');
+                    length++;
+                }
+
+                lines.Append(word);
+                length += word.Length;
+            }
+
+            return lines.ToString();
+        }
 
         /// <summary>A search box with "Procurar" written inside while empty (one name in every window, plan I.25).</summary>
         public static TextBox SearchBox(int width = 0)
@@ -713,6 +774,9 @@ namespace BIMinFormation.Revit.UI
             summary.TextChanged += (s, e) => Fit();
             summary.FontChanged += (s, e) => Fit();
             summary.SizeChanged += (s, e) => Fit(); // a link shown beside it, the tab shown: the text has another width
+            // the window shown: the last layout ran while it was hidden, when every control reads as invisible and the buttons
+            // did not count, so one line was measured where two were needed (Settings footer, Revit test of 14/12/2026)
+            panel.VisibleChanged += (s, e) => Fit();
             return panel;
         }
     }

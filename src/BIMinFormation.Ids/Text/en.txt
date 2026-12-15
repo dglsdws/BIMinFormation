@@ -250,6 +250,7 @@ vazio no modelo; o exportador pode calcular	empty in the model; the exporter may
 
 # src/BIMinFormation.Core/Profile/ProfileStatus.cs
  (troque em Configurações).	 (change it in Settings).
+ Para conferir o modelo contra .ids recebidos, escolha a fonte.	 To check the model against .ids received, choose the source.
  arquivo(s), 	 file(s), 
  aviso(s)	 warning(s)
  de 	 of 
@@ -267,12 +268,12 @@ vazio no modelo; o exportador pode calcular	empty in the model; the exporter may
 A mesma ficha aparece em mais de um arquivo (ex.: fases diferentes): escolha só os arquivos da fase.	The same specification appears in more than one file (e.g. different phases): choose only the files of the phase.
 Arquivo do perfil não encontrado: 	Profile file not found: 
 As fichas aceitam 	The specifications accept 
-Escolha a fonte dos .ids recebidos do contratante: um arquivo ou uma pasta.	Choose the source of the .ids received from the client: a file or a folder.
 Escolha o esquema IFC alvo no perfil.	Choose the target IFC schema in the profile.
 Esquema alvo do perfil inválido: 	Invalid target schema in the profile: 
 Nenhum arquivo .ids na pasta.	No .ids file in the folder.
 O esquema alvo 	The target schema 
 Pasta não encontrada: 	Folder not found: 
+Sem .ids: todos os campos do IFC, nada exigido. 	No .ids: every IFC field, nothing required. 
 Versões IFC misturadas nos arquivos: 	Mixed IFC versions in the files: 
 entregável precisa de uma versão do Revit que exporte esse esquema.	deliverable IFC requires a Revit version that exports this schema.
 m: 	: 
@@ -492,7 +493,9 @@ Terreno, edifício, pavimentos e ambientes como o exportador os escreve: os camp
 Versão, autoria e licença do BIMinFormation.	Version, authorship and license of BIMinFormation.
 
 # src/BIMinFormation.Revit/Commands/Commands.cs
+ aviso(s) do exportador do Revit:	 Revit exporter warning(s):
  aviso(s) do mapeamento	 mapping warning(s)
+ aviso(s) do mapeamento:	 mapping warning(s):
  aviso(s):	 warning(s):
  conjunto(s), 	 property set(s), 
  parâmetro(s) apagado(s)	 parameter(s) deleted
@@ -501,23 +504,31 @@ Versão, autoria e licença do BIMinFormation.	Version, authorship and license o
  — Licença MIT\n	 — MIT License\n
  — PropertySets	 — PropertySets
  — Sobre	 — About
+A configuração do plugin não foi gravada no projeto.	The plugin configuration was not saved in the project.
 A configuração foi gravada no projeto. Na janela de exportação, selecione-a na lista de configurações.	The setup was saved in the project. In the export dialog, select it in the list of setups.
 A janela de exportação abre em seguida.	The export dialog opens next.
+A pré-validação confere o modelo com os .ids	The pre-validation checks the model against the .ids
 Abra um projeto do Revit.	Open a Revit project.
 Abrir as Configurações	Open Settings
+Abrir pasta	Open folder
 Ainda falta configurar os .ids	The .ids files are not set up yet
 Ajuda a preencher o modelo, desde a modelagem, com o que os .ids (buildingSMART IDS 1.0) exigem do IFC.\n\n	Helps fill in the model, from the modeling stage, with what the .ids files (buildingSMART IDS 1.0) require from the IFC.\n\n
 Arquivo de PropertySets gerado	PropertySets file generated
 As fichas só pedem Psets e Qtos padrão: não há conjunto do usuário.	The specifications only require standard Psets and Qtos: there is no user property set.
+Aviso	Notice
 BIMinFormation: perfil do projeto	BIMinFormation: project profile
 Configure os .ids do projeto	Set up the project's .ids files
 Escolha a configuração "	Choose the setup "
 Este Revit não exporta o que as fichas pedem	This Revit does not export what the specifications require
 Falha ao gerar o arquivo de PropertySets	Failed to generate the PropertySets file
 Formato: 	Format: 
+IFC exportado	IFC exported
 Na exportação IFC:	In the IFC export:
 Nada a mapear	Nothing to map
+Nenhum .ids está configurado neste projeto. Os dados do IFC podem ser preenchidos sem eles; para conferir o modelo com o que um contratante pede, escolha o .ids ou a pasta nas Configurações.	No .ids is set up in this project. The IFC data can be filled in without them; to check the model against what a client asks for, choose the .ids or the folder in Settings.
+O exportador do Revit não gravou o arquivo	The Revit exporter did not write the file
 O modelo não foi salvo.	The model was not saved.
+Os vínculos não foram exportados: só saem pelas Opções avançadas.	The linked files were not exported: only Advanced options exports them.
 PropertySets do usuário (*.txt)|*.txt	User PropertySets (*.txt)|*.txt
 Salvar o arquivo de PropertySets	Save the PropertySets file
 … e mais 	… and 
@@ -892,6 +903,30 @@ mostrar o elemento	show the element
 mostrar o tipo	show the type
 seguir a seleção do Revit	follow the Revit selection
 
+# src/BIMinFormation.Revit/UI/ExportForm.cs
+Arquivo IFC	IFC file
+Arquivo inválido: 	Invalid file: 
+Arquivo:	File:
+Arquivos IFC (*.ifc)|*.ifc	IFC files (*.ifc)|*.ifc
+Automático (dos .ids)	Automatic (from the .ids files)
+Automático usa o esquema que os .ids pedem. A versão é a mesma das Configurações e vale para o projeto.	Automatic uses the schema the .ids ask for. The version is the same as in Settings and applies to the project.
+BIMinFormation — Exportar IFC	BIMinFormation — Export IFC
+Configuração base:	Base configuration:
+Coordenadas, fase, vista, nível de detalhe e o resto vêm da configuração escolhida (as do projeto, criadas na janela de exportação do Revit). O plugin define a versão, os conjuntos e as quantidades.	Coordinates, phase, view, level of detail and the rest come from the chosen configuration (the project ones, created in the Revit export window). The plugin sets the version, the property sets and the quantities.
+Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam.	Keeps in the IFC only the Pset_ and Qto_ the specifications ask for or that are filled in the model, without the Revit internal, material and schedule sets. The geometry and the mandatory information stay.
+Exportar	Export
+Exportar higienizado	Clean export
+O arquivo já existe. Substituir?	The file already exists. Replace it?
+Opções avançadas abre a janela de exportação do Revit.	Advanced options opens the Revit export window.
+Opções avançadas...	Advanced options...
+Os vínculos só saem pelas Opções avançadas.	Linked files are only exported through Advanced options.
+Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Só o IFC4 tem as duas no exportador do Revit; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na única vista que ele tem.	Reference View: simplified geometry, for coordination and reference. Design Transfer View: fuller geometry, to take the model to another program. Only IFC4 has both in the Revit exporter; IFC2X3 goes out in the Coordination View 2.0 and IFC 4.3 in the only view it has.
+Selecionar...	Select...
+Versão IFC:	IFC version:
+Vista (IFC4):	View (IFC4):
+a pasta não existe: 	the folder does not exist: 
+escolha o arquivo IFC.	choose the IFC file.
+
 # src/BIMinFormation.Revit/UI/FieldsPanel.cs
  (SI, como o .ids pede)	 (SI, as the .ids asks)
  apagado(s). 	 cleared. 
@@ -956,6 +991,7 @@ O modelo não é salvo.	The model is not saved.
 O valor volta a ser digitado aqui depois de Aplicar.	The value is typed here again after Apply.
 Os campos que dependem da ficha colada (identidade) são conferidos de novo ao gravar. Um Ctrl+Z desfaz tudo.	The fields that depend on the pasted specification (identity) are checked again when writing. One Ctrl+Z undoes everything.
 Pendentes	Pending
+Sem .ids configurado, nada é exigido.	With no .ids set up, nothing is required.
 Só o que os .ids exigem e ainda não está atendido (vazio, inválido ou proibido).	Only what the .ids require and is not met yet (empty, invalid or prohibited).
 Todos	All
 Valor	Value
@@ -989,6 +1025,13 @@ só propriedades pedidas pelos .ids podem ser vinculadas	only properties require
 vinculado (falta Aplicar)	linked (Apply pending)
 vincular parâmetro	link parameter
 vínculo desfeito (falta Aplicar)	link undone (Apply pending)
+
+# src/BIMinFormation.Revit/UI/IdsSourcePicker.cs
+Arquivos IDS (*.ids)	IDS files (*.ids)
+Fonte dos .ids: um arquivo ou uma pasta	Source of the .ids: a file or a folder
+Selecione o .ids ou a pasta.	Select the .ids or the folder.
+Todos os arquivos (*.*)	All files (*.*)
+Usar esta pasta	Use this folder
 
 # src/BIMinFormation.Revit/UI/IfcDataForm.cs
 . As Configurações refazem as abas da janela Dados. Descartá-los?	. The Settings rebuild the tabs of the Data window. Discard them?
@@ -1040,23 +1083,25 @@ Destino	Destination
  não saíram no IFC	 not exported to the IFC
  tópico(s) em 	 topic(s) in 
  verificação(ões) decidida(s) pelo IFC (	 check(s) decided by the IFC (
- · conferido no IFC (	 · checked in the IFC (
+ · conferido num IFC temporário (	 · checked in a temporary IFC (
  · identidade sem ficha: 	 · identity without specification: 
 ". As cores saem com "Tirar as cores" ou ao fechar a janela.	". The colors leave with "Remove the colors" or when the window closes.
 (nenhum elemento do modelo)	(no element in the model)
 , a conferir 	, to check 
 , falham 	, fail 
 . "Voltar ao modelo" mostra o resultado só do modelo.	. "Back to model" shows the model-only result.
+; para entregar, use Exportar IFC)	; to deliver, use Export IFC)
 A pior situação da ficha. A conferir: só o IFC confirma (material, Pset padrão vazio, classificação, atributos que o exportador preenche).	The worst situation of the specification. To check: only the IFC confirms (material, empty standard Pset, classification, attributes the exporter fills).
 BCF 2.1 (*.bcf)|*.bcf	BCF 2.1 (*.bcf)|*.bcf
 BIMinFormation — Pré-validação — 	BIMinFormation — Pre-validation — 
 BIMinFormation: cores da pré-validação	BIMinFormation: pre-validation colors
 CSV (*.csv)|*.csv	CSV (*.csv)|*.csv
 Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores saem ao fechar a janela.	Colors the active view: red fail, orange to check, green ok. The colors leave when the window closes.
+Conferido num IFC temporário (o entregável sai pelo Exportar IFC): 	Checked in a temporary IFC (the deliverable comes from Export IFC): 
 Conferir no IFC	Check in the IFC
 Conferência no IFC não feita.	Check in the IFC not done.
 Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir 	Exports a temporary IFC, like the Export button, and evaluates the specifications on it: what is to be checked 
-Exportando o IFC de conferência… (o Revit fica ocupado durante a exportação)	Exporting the check IFC… (Revit is busy during the export)
+Exportando um IFC temporário para conferir… (o Revit fica ocupado durante a exportação; o arquivo não é o entregável)	Exporting a temporary IFC to check… (Revit is busy during the export; the file is not the deliverable)
 Falhas em BCF...	Failures as BCF...
 Fichas com elementos: 	Specifications with elements: 
 Filtra as fichas pelo nome.	Filters the specifications by name.
@@ -1094,11 +1139,8 @@ Grava nos campos de Gerenciar → Informações do projeto, que o exportador lê
  O que você preencheu num Pset_ padrão também sai.	 What you filled in a standard Pset_ also goes out.
 Apaga do projeto os parâmetros do plugin que o mapeamento atual não usa.	Deletes from the project the plugin parameters the current mapping does not use.
 Aparência	Appearance
-Arquivo .ids recebido	Received .ids file
 Arquivo avulso, para exportar sem o botão Exportar IFC.	Standalone file, to export without the Export IFC button.
 Arquivo de parâmetros compartilhados do plugin	Plugin shared parameters file
-Arquivos IDS (*.ids)|*.ids|Todos os arquivos (*.*)|*.*	IDS files (*.ids)|*.ids|All files (*.*)|*.*
-Automático (dos .ids)	Automatic (from the .ids files)
 Automático (idioma do Revit)	Automatic (Revit language)
 BIMinFormation — Configurações	BIMinFormation — Settings
 Claro	Light
@@ -1109,7 +1151,6 @@ Exportar só os Pset_ e Qto_ que as fichas pedem	Export only the Pset_ and Qto_ 
 Falha ao ler os .ids: 	Failed to read the .ids files: 
 Fonte dos .ids:	.ids source:
 Fonte inválida: 	Invalid source: 
-Fonte...	Source...
 Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação.	Generates the PropertySets file of the specifications in use, with the warnings and the export options.
 Idioma:	Language:
 Importar perfil...	Import profile...
@@ -1121,17 +1162,13 @@ Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos d
 O .rvt não é salvo: o perfil entra no modelo e você salva quando quiser.	The .rvt is not saved: the profile goes into the model and you save it when you want.
 Parâmetros compartilhados (*.txt)|*.txt	Shared parameters (*.txt)|*.txt
 Parâmetros:	Parameters:
-Pasta com os arquivos .ids recebidos (lida com as subpastas)	Folder with the received .ids files (read with its subfolders)
 Perfil do BIMinFormation (*.json)|*.json	BIMinFormation profile (*.json)|*.json
 Perfil inválido: 	Invalid profile: 
 Protocolos costumam pedir que o IFC não leve informação além da exigida. No Revit 2027 saem só os conjuntos e 	Protocols usually ask that the IFC carries no information beyond what is required. In Revit 2027 only the standard property sets and 
 Salvar no projeto	Save to project
 Salvar...	Save...
 Seguir o Revit	Follow Revit
-Selecionar...	Select...
 Tema:	Theme:
-Um arquivo .ids...	An .ids file...
-Uma pasta (com subpastas)...	A folder (with subfolders)...
 as propriedades padrão pedidos; no 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: 	properties asked for are exported; in 2026 the exporter only turns the common sets on or off as a whole: 
 desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige.	of this Revit version does not write (read-only). Without this option, they appear only when a .ids requires them.
 ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem.	they are off when no specification asks for a standard Pset_. The specifications' own sets (e.g. BIMPR) are always exported.
@@ -1169,3 +1206,10 @@ restrição	restriction
 
 # src/BIMinFormation.Rules/State.cs
  itens)	 items)
+Família:Tipo:Id	Family:Type:Id
+ das Informações do projeto	 of Project Information
+O exportador escreve o 	The exporter writes 
+ do terreno. Para mudar, altere ou esvazie 	 of the site. To change it, edit or empty 
+ em Gerenciar → Informações do projeto.	 in Manage → Project Information.
+ das Informações do projeto, que vence o parâmetro 	 of Project Information, which wins over the parameter 
+, senão 	, otherwise 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -35,6 +36,33 @@ namespace BIMinFormation.Revit.Adapter
         public void Set(string key, bool value) => _values[key] = value;
 
         public void Set(string key, int value) => _values[key] = value;
+
+        public bool GetBool(string key) =>
+            _values.TryGetPropertyValue(key, out var node) && node is JsonValue value
+            && (value.TryGetValue(out bool flag) ? flag : value.TryGetValue(out string? text) && bool.TryParse(text, out flag) && flag);
+
+        /// <summary>Copies one key from another map (absent there: removed here).</summary>
+        public void CopyFrom(JsonMap other, string key)
+        {
+            if (other._values.TryGetPropertyValue(key, out var node) && node != null) _values[key] = node.DeepClone();
+            else _values.Remove(key);
+        }
+
+        /// <summary>
+        /// Every key with its value as an exporter option text: a string as it is, true/false, a number as written, an
+        /// object or a list as JSON. Null values are left out.
+        /// </summary>
+        public IEnumerable<KeyValuePair<string, string>> Options()
+        {
+            foreach (var pair in _values)
+            {
+                if (pair.Value == null) continue;
+                string text = pair.Value is JsonValue value
+                    ? value.TryGetValue(out string? s) ? s! : value.TryGetValue(out bool b) ? (b ? "true" : "false") : value.ToJsonString()
+                    : pair.Value.ToJsonString();
+                yield return new KeyValuePair<string, string>(pair.Key, text);
+            }
+        }
 
         public override string ToString() => _values.ToJsonString();
     }

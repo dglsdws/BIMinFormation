@@ -48,6 +48,12 @@ namespace BIMinFormation.Revit
         /// <summary>Theme of the windows (plan, I.15 U6): <c>auto</c> (follow Revit), <c>light</c> or <c>dark</c>.</summary>
         public string Theme { get; set; } = Auto;
 
+        /// <summary>Folder of the last IFC exported by the Export window (plan, I.27).</summary>
+        public string? ExportFolder { get; set; }
+
+        /// <summary>Base configuration last chosen in the Export window (plan, I.27).</summary>
+        public string? ExportBase { get; set; }
+
         public const string Auto = "auto";
 
         public static PluginSettings Load()
@@ -103,6 +109,14 @@ namespace BIMinFormation.Revit
                     {
                         settings.FieldFilter = value;
                     }
+                    else if (key == "exportFolder" && value.Length > 0)
+                    {
+                        settings.ExportFolder = value;
+                    }
+                    else if (key == "exportBase" && value.Length > 0)
+                    {
+                        settings.ExportBase = value;
+                    }
                     else if (key == "theme" && (value == Auto || value == "light" || value == "dark"))
                     {
                         settings.Theme = value;
@@ -126,7 +140,7 @@ namespace BIMinFormation.Revit
             var lines = new List<string> { "idsFolder=" + (IdsFolder ?? ""), "idsFile=" + (IdsFile ?? ""), "language=" + Language, "showNotExported=" + (ShowNotExported ? "true" : "false"),
                 "dataTab=" + (DataTab ?? ""), "dataSize=" + (DataWidth > 0 && DataHeight > 0 ? DataWidth + "x" + DataHeight : ""),
                 "dataListWidth=" + (DataListWidth > 0 ? DataListWidth.ToString() : ""),
-                "fieldFilter=" + FieldFilter, "theme=" + Theme };
+                "fieldFilter=" + FieldFilter, "theme=" + Theme, "exportFolder=" + (ExportFolder ?? ""), "exportBase=" + (ExportBase ?? "") };
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             File.WriteAllLines(FilePath, lines, new UTF8Encoding(false));
         }

@@ -100,13 +100,14 @@ namespace BIMinFormation.Core.Mapping
             var requested = Requested(specs, catalog, exporter);
             var setup = new ExportSetup
             {
-                BaseQuantities = origins.Contains(ValueOrigin.ExporterQuantity),
+                // without .ids (plan, I.28) every quantity goes out: nothing says which are needed
+                BaseQuantities = specs.Count == 0 || origins.Contains(ValueOrigin.ExporterQuantity),
                 PropertySetsFile = propertySetsFile,
                 OnlyRequested = onlyRequested,
                 RequestedSets = requested,
-                RestrictQuantities = schema != IfcSchemaVersion.Ifc2X3 || !specs
+                RestrictQuantities = specs.Count > 0 && (schema != IfcSchemaVersion.Ifc2X3 || !specs
                     .SelectMany(s => s.Applicability.Facets.Concat(s.Requirements.Facets)).OfType<PropertyFacet>()
-                    .Any(f => f.PropertySet is SimpleValue { Text: "BaseQuantities" }),
+                    .Any(f => f.PropertySet is SimpleValue { Text: "BaseQuantities" })),
                 CommonPropertySets = !onlyRequested || requested == null || requested.Keys.Any(k => !k.StartsWith("Qto_", System.StringComparison.Ordinal) && k != "BaseQuantities"),
             };
 
@@ -114,7 +115,7 @@ namespace BIMinFormation.Core.Mapping
             {
                 // the Design Transfer View, with quantities; it also drops the sets outside its certified list
                 // (Pset_DoorWindowGlazingType…), which the mapping puts in user sets (ExporterCatalog.WritesInExportView)
-                IfcSchemaVersion.Ifc2X3 or IfcSchemaVersion.Ifc4 => ExporterCatalog.ExportVersion(schema),
+                IfcSchemaVersion.Ifc2X3 or IfcSchemaVersion.Ifc4 => exporter.ViewVersion(schema), // IFC4: DTV or RV (plan, I.29)
                 // 2026 and 2027: IFC4x3 writes IFC4X3_ADD2 with quantities
                 IfcSchemaVersion.Ifc4X3Add2 => "IFC4x3",
                 _ => null,

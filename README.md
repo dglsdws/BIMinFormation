@@ -2,28 +2,29 @@
 
 **English** | [Português](README.pt-BR.md)
 
-Revit add-in that helps fill the model, while modeling, with what `.ids` files
-([buildingSMART IDS 1.0](https://github.com/buildingSMART/IDS)) require from the IFC. The interface is available in
-English and Brazilian Portuguese.
+Revit add-in for IFC information inside Revit: for the project, the spatial elements and each element, it shows every
+field the IFC schema defines for the entity, how the Revit exporter writes it, and writes the values to the parameters
+the exporter reads. `.ids` files ([buildingSMART IDS 1.0](https://github.com/buildingSMART/IDS)) are optional: with
+them, the add-in highlights what they require and checks the model and the IFC against them. The interface is
+available in English and Brazilian Portuguese.
 
 ## What it does
 
-- **Settings**: picks the project's `.ids` folder and files and shows what was found (specifications, IFC schema,
-  defects in the files). When the specifications accept more than one IFC version, it uses the newest one this Revit
-  exports in full, and you can pick another.
-- **Classification**: sets, for each element, the `.ids` specification that applies to it (IFC entity, predefined type,
-  identification).
-- **Fill In Parameters**: shows what each specification requires from the element and writes the values to Revit
-  parameters, including the building, site and project (Project Information). The **Project Information** button edits
-  the project, building and authoring fields every IFC carries, showing where each one goes; **Ungroup...** frees
-  elements of model groups whose values Revit only changes in Edit Group.
-- **Pre-validation**: checks the specifications on the model before exporting (pass, fail, to check) and, with
-  **Check in the IFC**, exports a temporary IFC and evaluates the specifications on it. Writes pending items as CSV, BCF
-  and a report.
-- **Export IFC**: opens the Revit IFC export with the configuration the specifications require (IFC version, quantities,
-  property sets).
+- **Data**: one window with three tabs, **Project**, **Spatial** (site, building, storeys, spaces) and **Elements**
+  (entity → type → element tree). For the chosen item, every field of its entity in the IFC schema, with where the
+  exporter takes it from; filters **Required**, **Pending** and **All**; classification (entity, predefined type,
+  codes); copy and paste between items; link a field to another Revit parameter; color the view by what is pending.
+  The window follows the Revit selection.
+- **Pre-validation** (with `.ids`): checks the specifications on the model before exporting (pass, fail, to check) and,
+  with **Check in the IFC**, exports a temporary IFC and evaluates the specifications on it. Writes pending items as
+  CSV, BCF and a report.
+- **Export IFC**: the add-in's own export window: IFC version, IFC4 view (Design Transfer or Reference), a base
+  configuration of the project, a **Clean export** option that keeps only the property sets the specifications ask for, and
+  the destination file. **Advanced options...** opens the Revit export window.
+- **Settings**: the `.ids` source (a file or a folder), the target IFC schema, language and theme, and maintenance
+  (profile import and export, cleaning the add-in's parameters).
 
-The add-in only reads the `.ids` files; it never changes them.
+The add-in only reads the `.ids` files; it never changes them, and it never saves the `.rvt`.
 
 ## Versions
 

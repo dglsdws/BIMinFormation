@@ -246,11 +246,13 @@ namespace BIMinFormation.Revit.Services
                     case FieldSource.Override:
                     case FieldSource.StandardParameter:
                     case FieldSource.ExporterQuantity when field.Parameter != null:
-                        string name = field.Parameter!;
+                        // the site from a model element reads its own parameters (IfcName…) after the Site* of Project Information
+                        var path = ModelReader.PathFor(target, field.Path);
+                        string name = path != null && path != field.Path && path.Detail != null ? path.Detail : field.Parameter!;
                         // a parameter the exporter reads on the Revit type (plan, I.16 V2): read and written there
                         // or the target is the Revit type itself (the IFC type object, plan I.17 lot T): its own parameter
                         var owner = target is ElementType ? target
-                            : field.Path?.OnType == true ? target.Document.GetElement(target.GetTypeId()) : null;
+                            : path?.OnType == true ? target.Document.GetElement(target.GetTypeId()) : null;
                         item.OnType = owner != null;
                         var existing = (owner ?? target).LookupParameter(name);
                         if (existing == null && target is ElementType && target.LookupParameter(name + "[Type]") is { } variant)
@@ -262,13 +264,13 @@ namespace BIMinFormation.Revit.Services
                         item.ParameterName = name;
                         item.StandardParameter = field.Source != FieldSource.Override;
                         item.Definition = field.Standard;
-                        item.Spec = field.Path?.Spec;
-                        item.Source = Tr.T("parâmetro ") + (field.Path != null ? string.Join(Tr.T(" ou "), field.Path.Parameters) : name)
+                        item.Spec = path?.Spec;
+                        item.Source = Tr.T("parâmetro ") + (path != null ? string.Join(Tr.T(" ou "), path.Parameters) : name)
                                       + (item.OnType ? Tr.T(" no tipo (vale para todos os elementos do tipo)") : "")
-                                      + (field.Path?.Fallback != null ? Tr.T(" (vazio: ") + FallbackText(target, field.Path) + ")" : "");
+                                      + (path?.Fallback != null ? Tr.T(" (vazio: ") + FallbackText(target, path) + ")" : "");
                         // the value the exporter writes: the parameter, or what it writes with the parameter empty
-                        item.Value = field.Path != null && field.Source == FieldSource.Override
-                            ? ModelReader.ValueOf(target, field.Path, Attribute) ?? ""
+                        item.Value = path != null && field.Source == FieldSource.Override
+                            ? ModelReader.ValueOf(target, path, Attribute) ?? ""
                             : existing == null ? "" : Text(existing);
                         if (field.Source == FieldSource.ExporterQuantity && item.Value.Length == 0)
                         {
@@ -296,9 +298,18 @@ namespace BIMinFormation.Revit.Services
                                     : null;
                         // the exporter reads it only on the Revit type and the element has none (a DirectShape, modeled in place):
                         // nothing to write, and a parameter on the instance would never be read (plan, I.17 R4-06)
-                        if (target is not ElementType && field.Path?.OnType == true && owner == null)
+                        if (target is not ElementType && path?.OnType == true && owner == null)
                         {
                             item.ReadOnly = Tr.T("O exportador lê ") + name + Tr.T(" só no tipo da família, e este elemento não tem tipo no Revit.");
+                        }
+
+                        // the site from a model element: a Site* of Project Information filled wins over the element's parameter
+                        if (path != null && path.ProjectParameters.Count > 0 && ModelReader.ProjectValue(target, path) != null)
+                        {
+                            string project = path.ProjectParameters.First(p => ModelReader.Text(target.Document.ProjectInformation, p) != null);
+                            item.Source = Tr.T("parâmetro ") + project + Tr.T(" das Informações do projeto");
+                            item.ReadOnly = Tr.T("O exportador escreve o ") + project + Tr.T(" das Informações do projeto, que vence o parâmetro ") + name
+                                            + Tr.T(" do terreno. Para mudar, altere ou esvazie ") + project + Tr.T(" em Gerenciar → Informações do projeto.");
                         }
 
                         break;
@@ -508,6 +519,14 @@ namespace BIMinFormation.Revit.Services
             if (fallback.StartsWith("=", StringComparison.Ordinal)) return "\"" + fallback.Substring(1) + "\"";
             if (fallback == "name") return Tr.T("nome no Revit");
             if (fallback == "typename") return Tr.T("Família:Tipo");
+            if (fallback == "ifcname") return Tr.T("Família:Tipo:Id");
+            if (fallback.StartsWith("project:", StringComparison.Ordinal))
+            {
+                // the site element with elementorder=first: SiteName of Project Information, then the element's IFC name
+                string[] parts = fallback.Substring(8).Split(new[] { '|' }, 2);
+                return parts[0].Replace(",", Tr.T(" ou ")) + Tr.T(" das Informações do projeto")
+                       + (parts.Length > 1 ? Tr.T(", senão ") + FallbackText(target, path.WithFallback(parts[1])) : "");
+            }
             if (fallback == "typeid") return Tr.T("id do tipo no Revit");
             if (fallback.StartsWith("attr:", StringComparison.Ordinal)) return fallback.Substring(5);
             return Enum.TryParse(fallback, out BuiltInParameter id) && target.get_Parameter(id) is { } parameter ? parameter.Definition.Name : fallback;

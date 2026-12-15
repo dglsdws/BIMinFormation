@@ -2,27 +2,28 @@
 
 [English](README.md) | **Português**
 
-Plugin do Revit que ajuda a preencher o modelo, desde a modelagem, com o que os arquivos `.ids`
-([buildingSMART IDS 1.0](https://github.com/buildingSMART/IDS)) exigem do IFC. A interface está em português do Brasil e
-em inglês.
+Plugin do Revit para a informação do IFC dentro do Revit: para o projeto, os elementos espaciais e cada elemento,
+mostra todos os campos que o esquema IFC define para a entidade, como o exportador do Revit os escreve, e grava os
+valores nos parâmetros que o exportador lê. Os arquivos `.ids` ([buildingSMART IDS 1.0](https://github.com/buildingSMART/IDS))
+são opcionais: com eles, o plugin destaca o que exigem e confere o modelo e o IFC contra eles. A interface está em
+português do Brasil e em inglês.
 
 ## O que faz
 
-- **Configurações**: escolhe a pasta e os arquivos `.ids` do projeto e mostra o que foi encontrado (fichas, esquema IFC,
-  defeitos do arquivo). Quando as fichas aceitam mais de uma versão IFC, usa a mais nova que este Revit exporta
-  completa, e você pode escolher outra.
-- **Classificação**: indica, para cada elemento, a ficha do `.ids` que vale para ele (entidade IFC, tipo predefinido,
-  identificação).
-- **Preencher Parâmetros**: mostra o que cada ficha exige do elemento e grava os valores nos parâmetros do Revit,
-  inclusive do edifício, do terreno e do projeto (Informações do projeto). O botão **Informações do projeto** edita os
-  campos de projeto, edifício e autoria que todo IFC leva, mostrando onde cada um sai; **Desagrupar...** libera os
-  elementos de grupos de modelo cujos valores o Revit só muda em Editar grupo.
-- **Pré-validação**: confere as fichas no modelo antes de exportar (passa, falha, a conferir) e, com **Conferir no IFC**,
-  exporta um IFC temporário e avalia as fichas nele. Gera pendências em CSV, BCF e relatório.
-- **Exportar IFC**: abre a exportação IFC do Revit com a configuração que as fichas pedem (versão IFC, quantidades,
-  conjuntos de propriedades).
+- **Dados**: uma janela com três abas, **Projeto**, **Espaciais** (terreno, edifício, pavimentos, ambientes) e
+  **Elementos** (árvore entidade → tipo → elemento). Para o item escolhido, todos os campos da entidade no esquema IFC,
+  com de onde o exportador tira cada um; filtros **Exigidos**, **Pendentes** e **Todos**; classificação (entidade, tipo
+  predefinido, códigos); copiar e colar entre itens; vincular um campo a outro parâmetro do Revit; colorir a vista pelo
+  que está pendente. A janela acompanha a seleção do Revit.
+- **Pré-validação** (com `.ids`): confere as fichas no modelo antes de exportar (passa, falha, a conferir) e, com
+  **Conferir no IFC**, exporta um IFC temporário e avalia as fichas nele. Gera pendências em CSV, BCF e relatório.
+- **Exportar IFC**: janela de exportação do próprio plugin: versão IFC, vista do IFC4 (Design Transfer ou Reference),
+  uma configuração base do projeto, a opção **Exportar higienizado**, que deixa só os conjuntos que as fichas pedem, e o arquivo de
+  destino. **Opções avançadas...** abre a janela de exportação do Revit.
+- **Configurações**: a fonte dos `.ids` (um arquivo ou uma pasta), o esquema IFC alvo, idioma e tema, e manutenção
+  (importar e exportar o perfil, limpar os parâmetros do plugin).
 
-O plugin só lê os `.ids`; nunca os altera.
+O plugin só lê os `.ids`; nunca os altera, e nunca salva o `.rvt`.
 
 ## Versões
 

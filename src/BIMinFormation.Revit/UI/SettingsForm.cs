@@ -116,13 +116,8 @@ namespace BIMinFormation.Revit.UI
             }
 
             var project = Page(Tr.T("Projeto"));
-            // one button: a file or a folder (the folder dialog does not show the files, so the choice comes first)
-            var sourceMenu = new ContextMenuStrip();
-            sourceMenu.Items.Add(Tr.T("Um arquivo .ids..."), null, (s, e) => PickFile());
-            sourceMenu.Items.Add(Tr.T("Uma pasta (com subpastas)..."), null, (s, e) => PickFolder());
-            Button? sourceButton = null;
-            sourceButton = UiKit.Button(Tr.T("Fonte..."), (s, e) => sourceMenu.Show(sourceButton!, new Point(0, sourceButton!.Height)));
-            Row(project, Tr.T("Fonte dos .ids:"), _source, sourceButton);
+            // one button and one window: a .ids file, or a folder read with its subfolders (plan, I.26)
+            Row(project, Tr.T("Fonte dos .ids:"), _source, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickSource()));
             // the summary and the warnings right under the source they describe (no "Situação:" label)
             _status.AutoSize = true;
             _status.Dock = DockStyle.Top;
@@ -135,11 +130,11 @@ namespace BIMinFormation.Revit.UI
             Row(project, "", _onlyRequested);
             Row(project, "", _mapAll);
             Fill(project);
-            new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested,
+            new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested, UiKit.Wrap(
                 Tr.T("Protocolos costumam pedir que o IFC não leve informação além da exigida. No Revit 2027 saem só os conjuntos e ")
                 + Tr.T("as propriedades padrão pedidos; no 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
                 + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem.")
-                + Tr.T(" O que você preencheu num Pset_ padrão também sai."));
+                + Tr.T(" O que você preencheu num Pset_ padrão também sai.")));
 
             var look = Page(Tr.T("Aparência"));
             Row(look, Tr.T("Idioma:"), _language);
@@ -147,8 +142,8 @@ namespace BIMinFormation.Revit.UI
             Row(look, "", _showNotExported);
             Fill(look);
             new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_showNotExported,
-                Tr.T("Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos do esquema IFC que o exportador ")
-                + Tr.T("desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige."));
+                UiKit.Wrap(Tr.T("Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos do esquema IFC que o exportador ")
+                + Tr.T("desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige.")));
 
             var care = Page(Tr.T("Manutenção"));
             Label Note(string text) => new Label { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = UiKit.Muted };
@@ -165,7 +160,7 @@ namespace BIMinFormation.Revit.UI
                 DialogResult = DialogResult.Cancel;
                 Close();
             }, 140);
-            new ToolTip().SetToolTip(propertySets, Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação."));
+            new ToolTip().SetToolTip(propertySets, UiKit.Wrap(Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação.")));
             Row(care, "PropertySets:", Note(Tr.T("Arquivo avulso, para exportar sem o botão Exportar IFC.")), propertySets);
             Fill(care);
 
@@ -262,30 +257,11 @@ namespace BIMinFormation.Revit.UI
             return File.Exists(source) ? Path.GetDirectoryName(Path.GetFullPath(source)) ?? "" : "";
         }
 
-        private void PickFolder()
+        private void PickSource()
         {
-            using var picker = new FolderBrowserDialog
-            {
-                Description = Tr.T("Pasta com os arquivos .ids recebidos (lida com as subpastas)"),
-                SelectedPath = SourceFolder(),
-                ShowNewFolderButton = false,
-            };
-            if (picker.ShowDialog(this) != DialogResult.OK) return;
-            _source.Text = picker.SelectedPath;
-            _legacyFiles = new List<string>();
-            Evaluate();
-        }
-
-        private void PickFile()
-        {
-            using var picker = new OpenFileDialog
-            {
-                Title = Tr.T("Arquivo .ids recebido"),
-                Filter = Tr.T("Arquivos IDS (*.ids)|*.ids|Todos os arquivos (*.*)|*.*"),
-                InitialDirectory = SourceFolder(),
-            };
-            if (picker.ShowDialog(this) != DialogResult.OK) return;
-            _source.Text = picker.FileName;
+            string? picked = IdsSourcePicker.Pick(this, SourceFolder());
+            if (picked == null) return;
+            _source.Text = picked;
             _legacyFiles = new List<string>();
             Evaluate();
         }

@@ -128,6 +128,7 @@ namespace BIMinFormation.Revit.UI
             _document = document;
             _context = context;
             _parametersFile = parametersFile;
+            selection = ElementService.ListSelection(document, selection);
             _selection = selection;
             _revitSelection = selection;
             Log.Info("Data window, Elements: " + selection.Count + " element(s) selected at open.");
@@ -169,7 +170,7 @@ namespace BIMinFormation.Revit.UI
                     });
                 }
             };
-            _tips.SetToolTip(_onlySelection, Tr.T("A lista acompanha o que está selecionado no Revit. A vista do Revit não muda."));
+            _tips.SetToolTip(_onlySelection, UiKit.Wrap(Tr.T("A lista acompanha o que está selecionado no Revit. A vista do Revit não muda.")));
             _onlyPending.Text = Tr.T("Só os pendentes");
             _onlyPending.CheckedChanged += (s, e) => { if (!_quiet) LoadTree(); };
             _panel.Applied += (s, e) => Reload(ShownIds().ToList());
@@ -199,6 +200,7 @@ namespace BIMinFormation.Revit.UI
             split.Panel1.Controls.Add(_tree);
             split.Panel1.Controls.Add(ListFooter());
             split.Panel1.Controls.Add(_onlyPending);
+            IdsMode(context, _onlyPending);
             split.Panel1.Controls.Add(_onlySelection);
             split.Panel1.Controls.Add(searchRow);
             split.Panel2.Controls.Add(_panel);
@@ -257,7 +259,7 @@ namespace BIMinFormation.Revit.UI
         /// </summary>
         internal void UpdateRevitSelection(ICollection<ElementId> ids)
         {
-            _revitSelection = ElementService.ExpandGroups(_document, ids);
+            _revitSelection = ElementService.ListSelection(_document, ids);
             SelectionText();
         }
 
@@ -273,7 +275,7 @@ namespace BIMinFormation.Revit.UI
             var ids = RevitApplication.ActiveUIDocument?.Document.Equals(_document) == true
                 ? RevitApplication.ActiveUIDocument.Selection.GetElementIds()
                 : new List<ElementId>();
-            _selection = _revitSelection = ElementService.ExpandGroups(_document, ids);
+            _selection = _revitSelection = ElementService.ListSelection(_document, ids);
             SelectionText();
             ReloadNow();
         }
@@ -288,9 +290,8 @@ namespace BIMinFormation.Revit.UI
         internal bool FollowCut(ISet<long> ids)
         {
             if (IsDisposed || !_onlySelection.Checked) return false;
-            var expanded = ElementService.ExpandGroups(_document, ids.Select(i => i.ToElementId()).ToList());
-            _revitSelection = expanded;
-            var listed = expanded.Where(id => ElementService.IsListElement(_document, id)).ToList();
+            var listed = ElementService.ListSelection(_document, ids.Select(i => i.ToElementId()).ToList());
+            _revitSelection = listed;
             var now = new HashSet<long>(listed.Select(i => i.IdValue()));
             if (now.SetEquals(_selection.Select(i => i.IdValue())))
             {
@@ -512,7 +513,7 @@ namespace BIMinFormation.Revit.UI
                 _panel.RequestReplan();
             };
             var entityLabel = RowLabel(Tr.T("Entidade"));
-            _tips.SetToolTip(entityLabel, Tr.T("O que o elemento é no IFC (IfcExportAs)."));
+            _tips.SetToolTip(entityLabel, UiKit.Wrap(Tr.T("O que o elemento é no IFC (IfcExportAs).")));
             _classification.Controls.Add(entityLabel, 0, 0);
             _classification.Controls.Add(Boxed(_entity), 1, 0);
             _classification.Controls.Add(RowLabel(Tr.T("Tipo predefinido")), 2, 0);
@@ -534,7 +535,7 @@ namespace BIMinFormation.Revit.UI
             menu.Opening += (s, e) => _ungroup.Visible = _grouped;
             _more = UiKit.MenuButton("⋯", menu, 36);
             _more.Margin = UiKit.Px(6, 2, 0, 2);
-            _tips.SetToolTip(_more, Tr.T("Mais ações da classificação"));
+            _tips.SetToolTip(_more, UiKit.Wrap(Tr.T("Mais ações da classificação")));
             _classification.Controls.Add(_more, 4, 0);
 
             int row = 1;
@@ -1315,6 +1316,7 @@ namespace BIMinFormation.Revit.UI
         {
             _context = context;
             _panel.SetContext(context);
+            IdsMode(context, _onlyPending);
         }
 
         /// <summary>The elements chosen in the list.</summary>

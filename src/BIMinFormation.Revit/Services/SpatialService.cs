@@ -58,7 +58,8 @@ namespace BIMinFormation.Revit.Services
             var site = new SpatialNode
             {
                 Kind = SpatialKind.Site,
-                Element = info,
+                // the model element the exporter writes as the IfcSite (a Site family, plan phase D), else Project Information
+                Element = ModelReader.SiteElement(document) ?? info,
                 Entity = "IfcSite",
                 Text = Tr.T("Terreno") + " (IfcSite)",
             };

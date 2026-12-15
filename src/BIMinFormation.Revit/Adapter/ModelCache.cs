@@ -111,7 +111,7 @@ namespace BIMinFormation.Revit.Adapter
                 return entry.Last;
             }
 
-            var model = ModelReader.ModelElements(document);
+            var model = ModelReader.ProductElements(document, ModelReader.ModelElements(document), context.Schema);
             var elements = model.Concat(ModelReader.Storeys(document, model)).ToList();
             var toRead = elements.Where(e => entry.AllDirty || entry.Dirty.Contains(e.Id.IdValue()) || !entry.States.ContainsKey(e.Id.IdValue()))
                 .ToList();

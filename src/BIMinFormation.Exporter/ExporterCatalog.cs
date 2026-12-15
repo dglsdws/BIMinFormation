@@ -148,6 +148,25 @@ namespace BIMinFormation.Exporter
         };
 
         /// <summary>
+        /// IFC4 in the Reference View (IFC4RV) instead of the Design Transfer View (plan, I.29): a project choice. The other
+        /// schemas have one view in the Revit exporter, so it changes nothing there.
+        /// </summary>
+        public bool ReferenceView { get; private set; }
+
+        /// <summary>This catalog with the view chosen for IFC4 (a copy that shares the data; the catalog is not changed).</summary>
+        public ExporterCatalog WithReferenceView(bool referenceView)
+        {
+            if (referenceView == ReferenceView) return this;
+            var copy = (ExporterCatalog)MemberwiseClone();
+            copy.ReferenceView = referenceView;
+            return copy;
+        }
+
+        /// <summary>The <c>IFCVersion</c> the plugin exports a schema with, in the view chosen (<see cref="ReferenceView"/>).</summary>
+        public string? ViewVersion(IfcSchemaVersion schema) =>
+            schema == IfcSchemaVersion.Ifc4 && ReferenceView ? "IFC4RV" : ExportVersion(schema);
+
+        /// <summary>
         /// The exporter writes this standard set in the view the plugin exports the schema with: revit-ifc Release_27.x.x
         /// (<c>ExporterInitializer_PsetDef</c>, <c>AllowPsetToBeCreated</c>) only creates the sets of the certified list of the
         /// view (<c>IFCCertifiedEntitiesAndPSets.json</c>, the MVDPSET lines of the catalog); a view without a list writes all.
@@ -156,7 +175,7 @@ namespace BIMinFormation.Exporter
         /// </summary>
         public bool WritesInExportView(IfcSchemaVersion schema, string propertySet)
         {
-            string? view = ExportVersion(schema)?.ToUpperInvariant();
+            string? view = ViewVersion(schema)?.ToUpperInvariant();
             return view == null || !_mvdSets.TryGetValue(view, out var sets) || sets.Count == 0 || sets.Contains(propertySet);
         }
 

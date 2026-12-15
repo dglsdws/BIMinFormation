@@ -105,7 +105,7 @@ namespace BIMinFormation.Revit.UI
             top.Controls.Add(_okCount);
             top.Controls.Add(_onlyWithElements);
             top.Controls.Add(_search);
-            _tips.SetToolTip(_search, Tr.T("Filtra as fichas pelo nome."));
+            _tips.SetToolTip(_search, UiKit.Wrap(Tr.T("Filtra as fichas pelo nome.")));
             var searchDelay = new System.Windows.Forms.Timer { Interval = 300 };
             Disposed += (s, e) => { searchDelay.Dispose(); _tips.Dispose(); };
             searchDelay.Tick += (s, e) => { searchDelay.Stop(); FillSpecs(); };
@@ -115,7 +115,7 @@ namespace BIMinFormation.Revit.UI
                 bool shown = PaneController.Toggle(app);
                 _footer.Text = shown ? Tr.T("Painel de conformidade aberto ao lado da vista.") : Tr.T("Painel de conformidade fechado.");
             }), 80);
-            _tips.SetToolTip(pane, Tr.T("Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela)."));
+            _tips.SetToolTip(pane, UiKit.Wrap(Tr.T("Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela).")));
             _colorButton = UiKit.Button(Tr.T("Colorir a vista"), (s, e) =>
             {
                 bool on = !_coloring;
@@ -126,7 +126,7 @@ namespace BIMinFormation.Revit.UI
                     ShowColoring();
                 });
             }, 120);
-            _tips.SetToolTip(_colorButton, Tr.T("Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores saem ao fechar a janela."));
+            _tips.SetToolTip(_colorButton, UiKit.Wrap(Tr.T("Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores saem ao fechar a janela.")));
 
             // elements on top, detail below, with a draggable splitter
             var right = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Height = ClientSize.Height };
@@ -148,8 +148,8 @@ namespace BIMinFormation.Revit.UI
             _back = UiKit.Button(Tr.T("Voltar ao modelo"), (s, e) => RequestRebuild(), 130);
             _back.Visible = false;
             var probe = UiKit.PrimaryButton(Tr.T("Conferir no IFC"), (s, e) => RequestProbe(), 130);
-            _tips.SetToolTip(probe, Tr.T("Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir ")
-                                            + Tr.T("vira passa ou falha. O modelo não muda. Em modelos grandes leva o tempo de uma exportação."));
+            _tips.SetToolTip(probe, UiKit.Wrap(Tr.T("Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir ")
+                                            + Tr.T("vira passa ou falha. O modelo não muda. Em modelos grandes leva o tempo de uma exportação.")));
             // outputs in a menu: pending items, BCF, report and specification table for the BEP
             var menu = new ContextMenuStrip();
             menu.Items.Add(Tr.T("Pendências (CSV)..."), null, (s, e) => Save("csv"));
@@ -239,7 +239,7 @@ namespace BIMinFormation.Revit.UI
         /// <summary>Check in the IFC: exports, reads the IFC and shows its result on top of the model.</summary>
         internal void RequestProbe()
         {
-            _footer.Text = Tr.T("Exportando o IFC de conferência… (o Revit fica ocupado durante a exportação)");
+            _footer.Text = Tr.T("Exportando um IFC temporário para conferir… (o Revit fica ocupado durante a exportação; o arquivo não é o entregável)");
             _footer.Refresh();
             Queue.Enqueue(Tr.T("conferência no IFC"), application =>
             {
@@ -386,8 +386,9 @@ namespace BIMinFormation.Revit.UI
             _back.Visible = probe != null;
             if (probe != null)
             {
-                _summary += Tr.T(" · conferido no IFC (") + Core.Profile.ProfileStatus.Name(probe.Schema)
-                                 + ", " + probe.When.ToString("HH:mm") + ")";
+                // a temporary IFC, not the file delivered (usability adjustments, item 2)
+                _summary += Tr.T(" · conferido num IFC temporário (") + Core.Profile.ProfileStatus.Name(probe.Schema)
+                                 + ", " + probe.When.ToString("HH:mm") + Tr.T("; para entregar, use Exportar IFC)");
                 var notes = new List<string> { probe.Decided + Tr.T(" verificação(ões) decidida(s) pelo IFC (") + probe.Resolved + Tr.T(" estavam a conferir)") };
                 if (probe.NotExported > 0) notes.Add(probe.NotExported + Tr.T(" não saíram no IFC"));
                 if (probe.NotApplicableInIfc > 0) notes.Add(probe.NotApplicableInIfc + Tr.T(" fora da ficha no IFC"));
@@ -397,7 +398,8 @@ namespace BIMinFormation.Revit.UI
                     notes.Add(Tr.T("avisos do exportador do Revit: ") + string.Join("; ", probe.ExporterWarnings.Take(3))
                               + (probe.ExporterWarnings.Count > 3 ? "…" : ""));
                 }
-                _footer.Text = string.Join("; ", notes) + Tr.T(". \"Voltar ao modelo\" mostra o resultado só do modelo.");
+                _footer.Text = Tr.T("Conferido num IFC temporário (o entregável sai pelo Exportar IFC): ") + string.Join("; ", notes)
+                               + Tr.T(". \"Voltar ao modelo\" mostra o resultado só do modelo.");
             }
             else
             {
@@ -416,7 +418,7 @@ namespace BIMinFormation.Revit.UI
             _checkCount.ForeColor = toCheck > 0 ? UiKit.Warning : UiKit.Muted;
             _okCount.Text = ok + " ok";
             _okCount.ForeColor = ok > 0 ? UiKit.Done : UiKit.Muted;
-            foreach (var label in new[] { _count, _failCount, _checkCount, _okCount }) _tips.SetToolTip(label, _summary);
+            foreach (var label in new[] { _count, _failCount, _checkCount, _okCount }) _tips.SetToolTip(label, UiKit.Wrap(_summary));
             FillElements();
         }
 

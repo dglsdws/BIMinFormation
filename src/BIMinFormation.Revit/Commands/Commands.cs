@@ -20,13 +20,14 @@ namespace BIMinFormation.Revit.Commands
         public const string Title = "BIMinFormation";
 
         /// <summary>
-        /// The title of a Revit dialog. Revit 2027 puts the add-in name before it ("BIMinFormation - …"; usage test of
-        /// 14/12/2026: "BIMinFormation - BIMinFormation — Sobre"), so there the part after the name is enough.
+        /// The title of a Revit dialog. Revit 2026 and 2027 put the add-in name before it ("BIMinFormation - …"; usage tests of
+        /// 14/12/2026: "BIMinFormation - BIMinFormation — Sobre" in 2027, "BIMinFormation - BIMinFormation" in 2026), so the
+        /// part after the name is enough, and the name alone becomes "Aviso".
         /// </summary>
         public static string Caption(string title) =>
-            Adapter.ModelReader.RevitYear >= 2027 && title.StartsWith(Title + " — ", StringComparison.Ordinal)
-                ? title.Substring(Title.Length + 3)
-                : title;
+            title == Title ? Tr.T("Aviso")
+            : title.StartsWith(Title + " — ", StringComparison.Ordinal) ? title.Substring(Title.Length + 3)
+            : title;
 
         public static void Show(string title, string main, string? content = null)
         {
@@ -78,7 +79,7 @@ namespace BIMinFormation.Revit.Commands
                 return context;
             }
 
-            var dialog = new TaskDialog(Dialogs.Title)
+            var dialog = new TaskDialog(Dialogs.Caption(Dialogs.Title))
             {
                 MainInstruction = Tr.T("Configure os .ids do projeto"),
                 MainContent = problem,
@@ -97,6 +98,26 @@ namespace BIMinFormation.Revit.Commands
             }
 
             return context;
+        }
+
+        /// <summary>
+        /// The context with specifications, for what only makes sense against .ids (the pre-validation). Without .ids (plan,
+        /// I.28) it says so and offers Settings; <c>null</c> when there are still none.
+        /// </summary>
+        public static PluginContext? WithIds(UIApplication application, PluginContext context)
+        {
+            if (context.Library.Specifications.Count > 0) return context;
+            var dialog = new TaskDialog(Dialogs.Caption(Dialogs.Title))
+            {
+                MainInstruction = Tr.T("A pré-validação confere o modelo com os .ids"),
+                MainContent = Tr.T("Nenhum .ids está configurado neste projeto. Os dados do IFC podem ser preenchidos sem eles; para conferir o modelo com o que um contratante pede, escolha o .ids ou a pasta nas Configurações."),
+                CommonButtons = TaskDialogCommonButtons.Cancel,
+            };
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, Tr.T("Abrir as Configurações"));
+            if (dialog.Show() != TaskDialogResult.CommandLink1 || !SettingsCommand.Edit(application)) return null;
+            var document = application.ActiveUIDocument.Document;
+            var fresh = PluginContext.Create(document, out _);
+            return fresh != null && fresh.Library.Specifications.Count > 0 ? fresh : null;
         }
     }
 
@@ -189,6 +210,7 @@ namespace BIMinFormation.Revit.Commands
                 }
 
                 var context = Commanding.Context(commandData.Application);
+                if (context != null) context = Commanding.WithIds(commandData.Application, context);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
                 var document = commandData.Application.ActiveUIDocument.Document;
                 context = SpecificationUse.Refresh(document, context); // the mapping of the specifications in use, as Export
@@ -206,8 +228,10 @@ namespace BIMinFormation.Revit.Commands
     }
 
     /// <summary>
-    /// Export: saves in the project the "BIMinFormation (IDS)" configuration built from the specifications (IFC version,
-    /// quantities, standard sets and PropertySets file) and opens the Revit IFC export window with it. Revit does the export.
+    /// Export IFC (plan, I.27): the plugin window (IFC version, clean export, base configuration, file) and the export by
+    /// the plugin, with the "BIMinFormation (IDS)" configuration built from the specifications (IFC version, quantities,
+    /// standard sets and PropertySets file) over the base. "Advanced options..." saves that configuration and opens the
+    /// Revit IFC export window with it, as before.
     /// </summary>
     [Transaction(TransactionMode.Manual)]
     public sealed class ExportCommand : IExternalCommand
@@ -216,10 +240,54 @@ namespace BIMinFormation.Revit.Commands
         {
             try
             {
-                var context = Commanding.Context(commandData.Application);
+                var application = commandData.Application;
+                var context = Commanding.Context(application);
                 if (context == null) return Result.Succeeded; // not Cancelled: Revit would roll back what Settings did meanwhile
 
-                var document = commandData.Application.ActiveUIDocument.Document;
+                var uiDocument = application.ActiveUIDocument;
+                var document = uiDocument.Document;
+                var settings = PluginSettings.Load();
+                var bases = new[] { ExportSetup.DefaultName }
+                    .Concat(ExportConfiguration.Saved(document).Keys.Where(n => n != ExportSetup.DefaultName)
+                        .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase))
+                    .ToList();
+                string chosen = settings.ExportBase is { } last && bases.Contains(last) ? last : ExportSetup.DefaultName;
+                bool Links(string name) => ExportConfiguration.ForExport(document, ExportSetup.DefaultName, name, false) is { } current && IfcExport.AsksLinks(current);
+
+                using var form = new ExportForm(context.Profile.TargetSchema, context.Profile.ReferenceView, context.Profile.ExportOnlyRequested, bases, chosen,
+                    Path.Combine(DefaultFolder(document, settings), FileName(document) + ".ifc"), Links);
+                if (form.ShowDialog(new RevitWindow(application.MainWindowHandle)) != DialogResult.OK) return Result.Succeeded;
+
+                // version and clean export are project choices (the same as in Settings): saved in the profile
+                if (form.SchemaChoice != context.Profile.TargetSchema || form.Clean != context.Profile.ExportOnlyRequested
+                    || form.ReferenceView != context.Profile.ReferenceView)
+                {
+                    if (!SyncedForm.CanChangeSettingsFor(document)) return Result.Succeeded;
+                    var profile = Core.Profile.ProjectProfile.FromJson(context.Profile.ToJson());
+                    profile.TargetSchema = form.SchemaChoice;
+                    profile.ExportOnlyRequested = form.Clean;
+                    profile.ReferenceView = form.ReferenceView;
+                    using (var transaction = new Transaction(document, Tr.T("BIMinFormation: perfil do projeto")))
+                    {
+                        transaction.Start();
+                        ProfileStorage.Save(document, profile);
+                        transaction.Commit();
+                    }
+
+                    context = PluginContext.Create(document, out string? problem);
+                    if (context == null)
+                    {
+                        Dialogs.Show(Dialogs.Title, Tr.T("Ainda falta configurar os .ids"), problem);
+                        return Result.Succeeded;
+                    }
+
+                    SyncedForm.SettingsChangedFor(document, SpecificationUse.Refresh(document, context));
+                }
+
+                settings.ExportBase = form.BaseName;
+                if (!form.Advanced) settings.ExportFolder = Path.GetDirectoryName(form.FilePath);
+                settings.Save();
+
                 var setup = ExportService.Prepare(document, context);
                 if (!setup.CanExport)
                 {
@@ -227,23 +295,17 @@ namespace BIMinFormation.Revit.Commands
                     return Result.Succeeded; // not Cancelled: the preparation already wrote to the document
                 }
 
-                if (setup.MappingWarnings.Count > 0)
+                if (form.Advanced) return Advanced(application, setup);
+
+                var configuration = ExportConfiguration.ForExport(document, setup.Name, form.BaseName, setup.OnlyRequested);
+                if (configuration == null)
                 {
-                    // what the mapping cannot meet, shown on every export
-                    var text = new StringBuilder();
-                    foreach (string warning in setup.MappingWarnings.Take(8)) text.AppendLine("• " + warning);
-                    if (setup.MappingWarnings.Count > 8) text.AppendLine(Tr.T("… e mais ") + (setup.MappingWarnings.Count - 8) + ".");
-                    text.AppendLine();
-                    text.Append(Tr.T("A janela de exportação abre em seguida."));
-                    Dialogs.Show(Dialogs.Title + Tr.T(" — Exportar IFC"), setup.MappingWarnings.Count + Tr.T(" aviso(s) do mapeamento"), text.ToString());
+                    Dialogs.Show(Dialogs.Title, Tr.T("A configuração do plugin não foi gravada no projeto."));
+                    return Result.Succeeded;
                 }
 
-                if (!ExportConfiguration.OpenDialog(commandData.Application, setup.Name))
-                {
-                    Dialogs.Show(Dialogs.Title, Tr.T("Escolha a configuração \"") + setup.Name + "\"",
-                        Tr.T("A configuração foi gravada no projeto. Na janela de exportação, selecione-a na lista de configurações."));
-                }
-
+                string path = IfcExport.Export(document, form.FilePath, configuration, uiDocument.ActiveView?.Id ?? ElementId.InvalidElementId, setup);
+                Done(path, setup, IfcExport.AsksLinks(configuration));
                 return Result.Succeeded;
             }
             catch (Exception ex)
@@ -251,6 +313,85 @@ namespace BIMinFormation.Revit.Commands
                 Log.Error("Export", ex);
                 message = ex.Message;
                 return Result.Failed;
+            }
+        }
+
+        /// <summary>The last folder used, else the folder of the .rvt, else Documents.</summary>
+        private static string DefaultFolder(Document document, PluginSettings settings)
+        {
+            if (settings.ExportFolder is { } last && Directory.Exists(last)) return last;
+            string? model = string.IsNullOrEmpty(document.PathName) ? null : Path.GetDirectoryName(document.PathName);
+            return model != null && Directory.Exists(model) ? model : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+
+        private static string FileName(Document document)
+        {
+            string name = string.IsNullOrEmpty(document.PathName) ? document.Title : Path.GetFileNameWithoutExtension(document.PathName);
+            foreach (char invalid in Path.GetInvalidFileNameChars()) name = name.Replace(invalid, '_');
+            return name.Length > 0 ? name : "modelo";
+        }
+
+        /// <summary>The flow before the plugin window: the mapping warnings, then the Revit window with the plugin configuration.</summary>
+        private static Result Advanced(UIApplication application, ExportSetup setup)
+        {
+            if (setup.MappingWarnings.Count > 0)
+            {
+                Dialogs.Show(Dialogs.Title + Tr.T(" — Exportar IFC"), setup.MappingWarnings.Count + Tr.T(" aviso(s) do mapeamento"),
+                    Warnings(setup.MappingWarnings) + Environment.NewLine + Tr.T("A janela de exportação abre em seguida."));
+            }
+
+            if (!ExportConfiguration.OpenDialog(application, setup.Name))
+            {
+                Dialogs.Show(Dialogs.Title, Tr.T("Escolha a configuração \"") + setup.Name + "\"",
+                    Tr.T("A configuração foi gravada no projeto. Na janela de exportação, selecione-a na lista de configurações."));
+            }
+
+            return Result.Succeeded;
+        }
+
+        private static string Warnings(System.Collections.Generic.IReadOnlyList<string> warnings)
+        {
+            var text = new StringBuilder();
+            foreach (string warning in warnings.Take(8)) text.AppendLine("• " + warning);
+            if (warnings.Count > 8) text.AppendLine(Tr.T("… e mais ") + (warnings.Count - 8) + ".");
+            return text.ToString();
+        }
+
+        /// <summary>The end of the export: where the file is, the warnings, and a link to open the folder.</summary>
+        private static void Done(string path, ExportSetup setup, bool links)
+        {
+            if (!File.Exists(path))
+            {
+                Dialogs.Show(Dialogs.Title + Tr.T(" — Exportar IFC"), Tr.T("O exportador do Revit não gravou o arquivo"),
+                    path + (IfcExport.LastWarnings.Count > 0 ? Environment.NewLine + Environment.NewLine + Warnings(IfcExport.LastWarnings) : ""));
+                return;
+            }
+
+            var content = new StringBuilder(path);
+            if (links) content.AppendLine().AppendLine().Append(Tr.T("Os vínculos não foram exportados: só saem pelas Opções avançadas."));
+            var details = new StringBuilder();
+            if (setup.MappingWarnings.Count > 0)
+            {
+                details.AppendLine(setup.MappingWarnings.Count + Tr.T(" aviso(s) do mapeamento:")).Append(Warnings(setup.MappingWarnings));
+            }
+
+            if (IfcExport.LastWarnings.Count > 0)
+            {
+                if (details.Length > 0) details.AppendLine();
+                details.AppendLine(IfcExport.LastWarnings.Count + Tr.T(" aviso(s) do exportador do Revit:")).Append(Warnings(IfcExport.LastWarnings));
+            }
+
+            var dialog = new TaskDialog(Dialogs.Caption(Dialogs.Title + Tr.T(" — Exportar IFC")))
+            {
+                MainInstruction = Tr.T("IFC exportado"),
+                MainContent = content.ToString(),
+                CommonButtons = TaskDialogCommonButtons.Close,
+            };
+            if (details.Length > 0) dialog.ExpandedContent = details.ToString().TrimEnd();
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, Tr.T("Abrir pasta"));
+            if (dialog.Show() == TaskDialogResult.CommandLink1)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
             }
         }
     }

@@ -135,6 +135,13 @@ namespace BIMinFormation.Core.Profile
         [DataMember(Name = "exportOnlyRequested", Order = 15)]
         public bool ExportOnlyRequested { get; set; } = true;
 
+        /// <summary>
+        /// IFC4 exported in the Reference View instead of the Design Transfer View (plan, I.29). Only IFC4 has the two
+        /// views in the Revit exporter.
+        /// </summary>
+        [DataMember(Name = "referenceView", Order = 16)]
+        public bool ReferenceView { get; set; }
+
         /// <summary>The specifications that go into the mapping: the ones in use, or all (option, or list not computed yet).</summary>
         public IReadOnlyList<Specification> MappedSpecifications(IReadOnlyList<Specification> all)
         {

@@ -306,7 +306,7 @@ namespace BIMinFormation.Exporter
                     // outside the certified list of the view: the exporter leaves the standard set out, and the user set with
                     // the same name reads the same parameter (ExportMapping does not rename it, see clashes)
                     return Custom(facet, exporter, Tr.T("o exportador do Revit não grava ") + pset.Text + Tr.T(" na vista ")
-                                                   + ExporterCatalog.ExportVersion(schema.Version) + Tr.T(" (fora da lista certificada); ")
+                                                   + exporter.ViewVersion(schema.Version) + Tr.T(" (fora da lista certificada); ")
                                                    + sameName + Tr.T(", lido do parâmetro ") + parameter.ParameterName,
                         propertyTemplate.DataType);
                 }

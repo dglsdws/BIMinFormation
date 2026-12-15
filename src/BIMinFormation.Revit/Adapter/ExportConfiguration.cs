@@ -112,6 +112,42 @@ namespace BIMinFormation.Revit.Adapter
         }
 
         /// <summary>
+        /// Keys of a configuration that the plugin decides (<see cref="Save"/>): with another configuration as the base of the
+        /// Export window (plan, I.27), these come from the plugin configuration and the rest from the base.
+        /// </summary>
+        private static readonly string[] PluginKeys =
+        {
+            "IFCVersion", "IFCFileType", "ExportBaseQuantities", "ExportIFCCommonPropertySets", "ExportInternalRevitPropertySets",
+            "ExportHostAsSingleEntity", "ExportSchedulesAsPsets", "ExportUserDefinedPsets", "ExportUserDefinedPsetsFileName",
+            "PropertyMapping",
+        };
+
+        /// <summary>
+        /// The configuration the Export window exports with: <paramref name="baseName"/> with the plugin keys of
+        /// <paramref name="pluginName"/> (the plugin configuration itself when they are the same). Clean ("only what the
+        /// specifications ask for"): no material and schedule sets either. Null when the plugin configuration is missing.
+        /// </summary>
+        internal static JsonMap? ForExport(Document document, string pluginName, string baseName, bool clean)
+        {
+            var saved = Saved(document);
+            if (!saved.TryGetValue(pluginName, out string? pluginJson) || JsonMap.Parse(pluginJson) is not { } plugin) return null;
+            var result = plugin;
+            if (baseName != pluginName && saved.TryGetValue(baseName, out string? baseJson) && JsonMap.Parse(baseJson) is { } chosen)
+            {
+                foreach (string key in PluginKeys) chosen.CopyFrom(plugin, key);
+                result = chosen;
+            }
+
+            if (clean)
+            {
+                result.Set("ExportMaterialPsets", false);
+                result.Set("ExportSchedulesAsPsets", false);
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Opens the Revit IFC export window. Tries to have the configuration already selected (the window starts with the last
         /// one used in the session, kept by the Autodesk add-in); returns whether it succeeded.
         /// </summary>

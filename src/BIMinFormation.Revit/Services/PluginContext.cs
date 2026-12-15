@@ -122,9 +122,10 @@ namespace BIMinFormation.Revit.Services
         {
             var profile = LoadProfile(document);
             RevitLinks.ResolveNames(document, profile); // links: parameter name in the language of the Revit in use
-            var exporter = RuntimeExporter.Current;
+            var exporter = RuntimeExporter.Current.WithReferenceView(profile.ReferenceView); // IFC4: DTV or RV (plan, I.29)
             var status = ProfileStatus.Evaluate(profile, exporter);
-            if (status.Library == null || status.Library.Specifications.Count == 0)
+            // no source is the plugin without .ids (plan, I.28): an empty library; a source without specifications is a problem
+            if (status.Library == null || (status.Library.Specifications.Count == 0 && !string.IsNullOrWhiteSpace(profile.IdsFolder)))
             {
                 problem = status.Summary;
                 return null;

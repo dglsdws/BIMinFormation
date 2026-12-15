@@ -105,6 +105,13 @@ namespace BIMinFormation.Revit.UI
             Controls.Add(_grid);
             Controls.Add(label);
             Controls.Add(UiKit.Footer(new Label(), cancel, ok)); // the main action at the right end (plan, I.25)
+            // the grid selects its first line by itself: in the selection color it was hard to read (usability adjustments,
+            // item 2); the preview opens with nothing selected
+            Shown += (s, e) =>
+            {
+                _grid.ClearSelection();
+                _grid.CurrentCell = null;
+            };
         }
     }
 }

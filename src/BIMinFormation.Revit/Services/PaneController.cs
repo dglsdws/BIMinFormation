@@ -124,6 +124,7 @@ namespace BIMinFormation.Revit.Services
             if (PrevalidationForm.Current == null)
             {
                 var context = Commands.Commanding.Context(application);
+                if (context != null) context = Commands.Commanding.WithIds(application, context);
                 if (context == null) return;
                 new PrevalidationForm(application, document, Commands.Commanding.Queue, context, PrevalidationService.Run(document, context)).ShowNonModal();
             }

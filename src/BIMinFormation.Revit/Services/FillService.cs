@@ -557,28 +557,30 @@ namespace BIMinFormation.Revit.Services
             var project = document.ProjectInformation;
             if (project == null) return;
             var model = snapshot.Model;
-            string id = project.Id.IdValue().ToString();
+            // the site from its model element when there is one (ModelReader.SiteElement): its parameters and property sets
+            var site = ModelReader.SiteElement(document) ?? project;
             foreach (var (suffix, name) in new[]
                      {
                          (ModelReader.ProjectSuffix, Tr.T("Projeto")), ("", Tr.T("Edifício")), (ModelReader.SiteSuffix, Tr.T("Terreno")),
                      })
             {
                 if (only != null && suffix != only) continue;
-                var state = model.Find(id + suffix);
+                var owner = suffix == ModelReader.SiteSuffix ? site : project;
+                var state = model.Find(owner.Id.IdValue() + suffix);
                 if (state == null) continue;
                 var recognition = snapshot.Recognizer.Recognize(state, model);
                 if (recognition.Specifications.Count == 0 && !keepEmpty) continue;
                 var row = new FillElementRow
                 {
-                    Id = project.Id,
+                    Id = owner.Id,
                     Order = order++,
                     Name = name,
-                    Category = project.Category?.Name ?? "",
+                    Category = owner.Category?.Name ?? "",
                     Specifications = recognition.Specifications.ToList(),
                     Snapshot = snapshot,
                     State = state,
                 };
-                if (recognition.Specifications.Count > 0) row.Cells = Cells(project, state, recognition.Specifications, context, row.Notes);
+                if (recognition.Specifications.Count > 0) row.Cells = Cells(owner, state, recognition.Specifications, context, row.Notes);
                 rows.Add(row);
             }
         }
@@ -841,7 +843,7 @@ namespace BIMinFormation.Revit.Services
                     cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("Informações do projeto: ") + cell.Parameter);
                 }
                 else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
-                         && AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year) is
+                         && ModelReader.PathFor(element, AttributePaths.Find(context.SchemaCatalog, state.Entity, requirement.Name, context.Exporter.Year)) is
                              { Kind: AttributePathKind.Override, Spec: null or "length", Detail: { } overrideName } overridePath)
                 {
                     cell.LengthOverride = overridePath.Spec == "length";
@@ -869,6 +871,16 @@ namespace BIMinFormation.Revit.Services
                     cell.Parameter = overrideName;
                     // the parameter of this entity (SiteName on the site, IfcName on a storey): the facet alone only knows the generic one
                     cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("parâmetro ") + string.Join(Tr.T(" ou "), overridePath.Parameters));
+                    // the site from a model element with a Site* of Project Information filled: that one wins in the IFC, so the
+                    // cell writes it there (on the element the value would never reach the IFC)
+                    if (ModelReader.ProjectValue(element, overridePath) != null && element.Document.ProjectInformation is { } info
+                        && overridePath.ProjectParameters.FirstOrDefault(p => ModelReader.Text(info, p) != null) is { } winning)
+                    {
+                        cell.ElementId = info.Id;
+                        cell.OnType = false;
+                        cell.Parameter = winning;
+                        cell.Origin = new OriginResult(ValueOrigin.AttributeOverride, Tr.T("parâmetro ") + winning + Tr.T(" das Informações do projeto"));
+                    }
                 }
                 else if (requirement.Kind == FacetKind.Attribute && requirement.Name != null
                          && requirement.Cardinality == FacetCardinality.Required

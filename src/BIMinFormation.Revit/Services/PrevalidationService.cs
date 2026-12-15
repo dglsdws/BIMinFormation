@@ -33,7 +33,9 @@ namespace BIMinFormation.Revit.Services
                 string id = project.Id.IdValue().ToString(), category = project.Category?.Name ?? "";
                 infos[id + Adapter.ModelReader.ProjectSuffix] = new ElementInfo { Name = Tr.T("Projeto"), Category = category };
                 infos[id] = new ElementInfo { Name = Tr.T("Edifício"), Category = category };
-                infos[id + Adapter.ModelReader.SiteSuffix] = new ElementInfo { Name = Tr.T("Terreno"), Category = category };
+                var site = Adapter.ModelReader.SiteElement(document);
+                infos[(site?.Id.IdValue().ToString() ?? id) + Adapter.ModelReader.SiteSuffix] =
+                    new ElementInfo { Name = Tr.T("Terreno"), Category = site?.Category?.Name ?? category };
             }
 
             return infos;

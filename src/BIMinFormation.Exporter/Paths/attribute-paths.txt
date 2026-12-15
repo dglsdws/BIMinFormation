@@ -17,7 +17,11 @@
 #     schemas=   esquemas em que a linha vale (IFC2X3,IFC4,IFC4X3_ADD2); sem a opção, todos
 #     spec=      tipo do parâmetro a criar quando não é texto (length)
 #     on=type    override: o exportador lê os parâmetros no tipo do Revit (a janela lê e grava lá; vale para o tipo todo)
-#     typeobject= none: o exportador grava o valor só neste objeto de tipo do IFC (IfcDoorType...), não na ocorrência
+#     element=   override do IfcSite: parâmetros que o exportador lê no elemento que vira o terreno; sem o fallback
+#                (vazio, o nome IFC do elemento)
+#     elementorder=  com element=: project (padrão; os das Informações do projeto vencem), first (os do elemento vencem
+#                e os das Informações do projeto vêm depois) ou only (os das Informações do projeto não valem)
+#     typeobject= none:o exportador grava o valor só neste objeto de tipo do IFC (IfcDoorType...), não na ocorrência
 #     read=original  override em tipo de família: o exportador lê no símbolo original da instância (GetOriginalSymbol),
 #                que no 2027 é uma cópia escondida do tipo; o plugin lê lá e grava nos dois (plano I.18.2)
 #     from=      exporter: de onde o exportador tira o valor, lido no código (sublinhado no lugar do espaço; plano I.19 Z2)
@@ -50,7 +54,8 @@ IfcProject  LongName                builtin   PROJECT_NAME      2026-2027
 IfcProject  Phase                   builtin   PROJECT_STATUS    2026-2027
 IfcProject  Description             override  IfcDescription    2026-2027
 # ObjectType: no 2027 o IfcObjectType das Informações do projeto sai no IfcProject (medido em 12/12/2026, IFC 4.3; a
-# leitura do CreateProject indicava que não). 2023 a 2026 não medidos: ficam como estavam.
+# leitura do CreateProject indicava que não). No 2026 não sai, embora o CreateProject seja o mesmo código: medido na fase D
+# (14/12/2026, Revit 26.5, Snowdon Towers, IFC 4.3: IfcObjectType preenchido e IFCPROJECT com ObjectType vazio).
 IfcProject  ObjectType              override  IfcObjectType     2027
 IfcProject  ObjectType              none      -                 2026  cause=null
 IfcProject  RepresentationContexts  exporter  -                 2026-2027
@@ -62,23 +67,34 @@ IfcProduct  Representation          exporter  -                 2026-2027
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Elementos espaciais (fase C2). Lido no código do revit-ifc Release_27.x.x em 09/12/2026 (citações literais do código):
-# vale para o 2027; 2023 a 2026 se medem na fase D e, até lá, ficam com as linhas gerais de cima.
+# vale para o 2027. Fase D (14/12/2026): o inventário do Release_26.x.x (cbcc933, tools/exporter-map) grava os mesmos
+# atributos e o NamingUtil lê os mesmos parâmetros (IfcName e NameOverride...); só o edifício difere (linhas 2026 abaixo).
 
 # IfcSite das Informações do projeto (SiteExporter.ExportSiteBase, terreno sem elemento; no 2027 o toposólido não é o
 # terreno): NamingUtil.GetOverrideStringValue(projectInfo, "SiteName", "Default") e os outros com o nome do atributo
-IfcSite     Name                    override  SiteName              2027  fallback==Default
-IfcSite     Description             override  SiteDescription       2027
-IfcSite     ObjectType              override  SiteObjectType        2027
-IfcSite     LongName                override  SiteLongName          2027
-IfcSite     LandTitleNumber         override  SiteLandTitleNumber   2027
+# Terreno de um elemento (14/12/2026, Snowdon Towers no 2026: o primeiro elemento da categoria Terreno virou o IfcSite):
+# o exportador escolhe a primeira superfície topográfica e, sem ela, o primeiro elemento cuja entidade é IfcSite
+# (Exporter.ExportSite, igual no 2026 e no 2027). Lê então os parâmetros do elemento (element=, NamingUtil.Get...Override)
+# e o nome vazio vira o nome IFC do elemento ("Família:Tipo:Id"). Quem vence com os dois preenchidos (elementorder=):
+# o Site* das Informações do projeto no ObjectType, LongName e LandTitleNumber; no Name o IfcName do elemento (o
+# IFCInstanceExporter.SetRoot relê o IfcName depois do nome do terreno); a Description só do elemento (o SetRoot passa
+# nulo como original e o SiteDescription se perde). Medido no 2026 e no 2027 (suíte "IfcSite de um elemento do modelo").
+IfcSite     Name                    override  SiteName              2026-2027  fallback==Default  element=IfcName  elementorder=first
+IfcSite     Description             override  SiteDescription       2026-2027  element=IfcDescription  elementorder=only
+# ObjectType: no IFC4+ vence o SiteObjectType; no IFC2x3 o IfcObjectType do elemento (IFCInstanceExporter.SetObject relê o
+# override quando o esquema é anterior ao IFC4; medido no 2026 e no 2027, 15/12/2026)
+IfcSite     ObjectType              override  SiteObjectType        2026-2027  element=IfcObjectType  schemas=IFC4,IFC4X3_ADD2
+IfcSite     ObjectType              override  SiteObjectType        2026-2027  element=IfcObjectType  elementorder=first  schemas=IFC2X3
+IfcSite     LongName                override  SiteLongName          2026-2027  element=IfcLongName
+IfcSite     LandTitleNumber         override  SiteLandTitleNumber   2026-2027  element=IfcLandTitleNumber
 # latitude, longitude e cota do local do projeto (Gerenciar → Localização); endereço do Endereço do projeto, menos no
 # IFC 4.3 (descontinuado; o Exportar copia para Pset_Address, Parte II de 01/12/2026)
-IfcSite     RefLatitude             exporter  -                     2027
-IfcSite     RefLongitude            exporter  -                     2027
-IfcSite     RefElevation            exporter  -                     2027
-IfcSite     SiteAddress             exporter  -                     2027  schemas=IFC2X3,IFC4
-IfcSite     SiteAddress             none      -                     2027  schemas=IFC4X3_ADD2 cause=schema
-IfcSite     CompositionType         exporter  -                     2027
+IfcSite     RefLatitude             exporter  -                     2026-2027
+IfcSite     RefLongitude            exporter  -                     2026-2027
+IfcSite     RefElevation            exporter  -                     2026-2027
+IfcSite     SiteAddress             exporter  -                     2026-2027  schemas=IFC2X3,IFC4
+IfcSite     SiteAddress             none      -                     2026-2027  schemas=IFC4X3_ADD2 cause=schema
+IfcSite     CompositionType         exporter  -                     2026-2027
 
 # IfcBuilding das Informações do projeto (Exporter.CreateFacilityFromProjectInfo): Name ← projectInfo.BuildingName
 # (Nome do edifício, medido de 2023 a 2027 na Parte II); os outros por GetOverrideStringValue(projectInfo,
@@ -87,38 +103,42 @@ IfcBuilding Name                    builtin   PROJECT_BUILDING_NAME 2026-2027
 IfcBuilding Description             override  FacilityDescription,BuildingDescription  2027
 IfcBuilding ObjectType              override  FacilityObjectType,BuildingObjectType    2027
 IfcBuilding LongName                override  FacilityLongName,BuildingLongName        2027  fallback=attr:Name
-IfcBuilding ElevationOfRefHeight    none      -                     2027  cause=null
-IfcBuilding ElevationOfTerrain      none      -                     2027  cause=null
-IfcBuilding Representation          none      -                     2027  cause=null
-IfcBuilding BuildingAddress         exporter  -                     2027  schemas=IFC2X3,IFC4
-IfcBuilding BuildingAddress         none      -                     2027  schemas=IFC4X3_ADD2 cause=schema
-IfcBuilding CompositionType         exporter  -                     2027
+# 2026 (revit-ifc Release_26.x.x, Exporter.CreateFacility; 14/12/2026): só os parâmetros Facility*, sem os Building*
+IfcBuilding Description             override  FacilityDescription   2026
+IfcBuilding ObjectType              override  FacilityObjectType    2026
+IfcBuilding LongName                override  FacilityLongName      2026  fallback=attr:Name
+IfcBuilding ElevationOfRefHeight    none      -                     2026-2027  cause=null
+IfcBuilding ElevationOfTerrain      none      -                     2026-2027  cause=null
+IfcBuilding Representation          none      -                     2026-2027  cause=null
+IfcBuilding BuildingAddress         exporter  -                     2026-2027  schemas=IFC2X3,IFC4
+IfcBuilding BuildingAddress         none      -                     2026-2027  schemas=IFC4X3_ADD2 cause=schema
+IfcBuilding CompositionType         exporter  -                     2026-2027
 
 # IfcBuildingStorey de cada nível marcado como pavimento de construção (LevelUtil.IsBuildingStory:
 # LEVEL_IS_BUILDING_STORY; IFCInstanceExporter.CreateBuildingStorey): Name e LongName do nível sem a sobrescrita;
 # Elevation = cota do nível, escrita só antes do IFC 4.3; CompositionType pelo parâmetro IfcElementCompositionType
-IfcBuildingStorey Name              override  IfcName,NameOverride            2027  fallback=name
-IfcBuildingStorey Description       override  IfcDescription,DescriptionOverride  2027
-IfcBuildingStorey ObjectType        override  IfcObjectType,ObjectTypeOverride    2027
-IfcBuildingStorey LongName          override  IfcLongName,LongNameOverride    2027  fallback=name
-IfcBuildingStorey Elevation         exporter  -                     2027  schemas=IFC2X3,IFC4
-IfcBuildingStorey Elevation         none      -                     2027  schemas=IFC4X3_ADD2 cause=schema
-IfcBuildingStorey Representation    none      -                     2027
-IfcBuildingStorey CompositionType   exporter  -                     2027
+IfcBuildingStorey Name              override  IfcName,NameOverride            2026-2027  fallback=name
+IfcBuildingStorey Description       override  IfcDescription,DescriptionOverride  2026-2027
+IfcBuildingStorey ObjectType        override  IfcObjectType,ObjectTypeOverride    2026-2027
+IfcBuildingStorey LongName          override  IfcLongName,LongNameOverride    2026-2027  fallback=name
+IfcBuildingStorey Elevation         exporter  -                     2026-2027  schemas=IFC2X3,IFC4
+IfcBuildingStorey Elevation         none      -                     2026-2027  schemas=IFC4X3_ADD2 cause=schema
+IfcBuildingStorey Representation    none      -                     2026-2027
+IfcBuildingStorey CompositionType   exporter  -                     2026-2027
 
 # IfcSpace de Ambiente, Espaço de MEP e Área (SpatialElementExporter.CreateIFCSpace, IFCInstanceExporter.CreateSpace):
 # Name ← Número, LongName ← Nome, Description ← Comentários; ElevationWithFlooring só pelo parâmetro de comprimento
 # IfcElevationWithFlooring; tipo predefinido pela classificação; InteriorOrExteriorSpace (2x3) da categoria
-IfcSpace    Name                    override  IfcName,NameOverride            2027  fallback=ROOM_NUMBER
-IfcSpace    LongName                override  IfcLongName,LongNameOverride    2027  fallback=ROOM_NAME
-IfcSpace    Description             override  IfcDescription,DescriptionOverride  2027  fallback=ALL_MODEL_INSTANCE_COMMENTS
-IfcSpace    ObjectType              override  IfcObjectType,ObjectTypeOverride    2027
-IfcSpace    ElevationWithFlooring   override  IfcElevationWithFlooring        2027  spec=length
-IfcSpace    PredefinedType          classification  -               2027
-IfcSpace    InteriorOrExteriorSpace exporter  -                     2027
-IfcSpace    CompositionType         exporter  -                     2027
+IfcSpace    Name                    override  IfcName,NameOverride            2026-2027  fallback=ROOM_NUMBER
+IfcSpace    LongName                override  IfcLongName,LongNameOverride    2026-2027  fallback=ROOM_NAME
+IfcSpace    Description             override  IfcDescription,DescriptionOverride  2026-2027  fallback=ALL_MODEL_INSTANCE_COMMENTS
+IfcSpace    ObjectType              override  IfcObjectType,ObjectTypeOverride    2026-2027
+IfcSpace    ElevationWithFlooring   override  IfcElevationWithFlooring        2026-2027  spec=length
+IfcSpace    PredefinedType          classification  -               2026-2027
+IfcSpace    InteriorOrExteriorSpace exporter  -                     2026-2027
+IfcSpace    CompositionType         exporter  -                     2026-2027
 # o terreno sem elemento sai sem geometria (ExportSiteBase com element = null)
-IfcSite     Representation          none      -                     2027
+IfcSite     Representation          none      -                     2026-2027
 
 # Portas e janelas (revit-ifc Release_27.x.x, IFCInstanceExporter.CreateDoor/CreateWindow): OperationType e PartitioningType
 # só saem na ocorrência quando ela não tem tipo; família sempre sai com tipo, e o valor vai para IfcDoorType.OperationType /
@@ -153,11 +173,11 @@ IfcDoor     UserDefinedOperationType    none      -                 2026  schema
 #   Tag         NamingUtil.GetTagOverride(tipo): IfcTag/TagOverride (e IfcTag[Type]); vazio = id do tipo no Revit
 #   ApplicableOccurrence  IfcApplicableOccurrence no tipo (GetOverrideStringValue)
 #   ElementType (USERDEFINED) IfcElementType (e [Type]), depois IfcObjectType, depois "Família"; só sai com PredefinedType USERDEFINED
-IfcTypeObject  Name                  override  IfcName,NameOverride              2027  fallback=typename
-IfcTypeObject  Description           override  IfcDescription,DescriptionOverride  2027
-IfcTypeProduct Tag                   override  IfcTag,TagOverride                2027  fallback=typeid
-IfcTypeObject  ApplicableOccurrence  override  IfcApplicableOccurrence           2027
-IfcElementType ElementType           override  IfcElementType,IfcObjectType      2027
+IfcTypeObject  Name                  override  IfcName,NameOverride              2026-2027  fallback=typename
+IfcTypeObject  Description           override  IfcDescription,DescriptionOverride  2026-2027
+IfcTypeProduct Tag                   override  IfcTag,TagOverride                2026-2027  fallback=typeid
+IfcTypeObject  ApplicableOccurrence  override  IfcApplicableOccurrence           2026-2027
+IfcElementType ElementType           override  IfcElementType,IfcObjectType      2026-2027
 # Porta (DoorWindowInfo.CalculateDoorWindowInformation): OperationType ← parâmetro "Operation" do tipo, depois o embutido
 # DOOR_OPERATION_TYPE (mesmo nome "Operation"), depois a geometria (a posição da dobradiça), que o plugin não calcula: vazio, o
 # IFC sai com o valor da geometria (ex.: SINGLE_SWING_RIGHT no IFC de fixtures/ifc/revit/2027-bimpr-IFC4x3.ifc). O
@@ -184,80 +204,80 @@ IfcWindowType  UserDefinedPartitioningType none -                               
 # Porta e janela: FamilyInstanceExporter (caso IfcDoor/IfcWindow) passa GetDoorWindowDimensionFromSymbol(originalFamilySymbol):
 # ExporterIFCUtils.GetMinSymbolWidth/GetMinSymbolHeight do símbolo original (na parede; fora dela, a caixa da geometria em Y).
 # DoorWindowDelayedOpeningCreator troca pela cota da abertura quando não as achou.
-IfcDoor     OverallHeight           exporter  -                     2027  from=geometria_do_símbolo_original_(altura_mínima)
-IfcDoor     OverallWidth            exporter  -                     2027  from=geometria_do_símbolo_original_(largura_mínima)
-IfcWindow   OverallHeight           exporter  -                     2027  from=geometria_do_símbolo_original_(altura_mínima)
-IfcWindow   OverallWidth            exporter  -                     2027  from=geometria_do_símbolo_original_(largura_mínima)
+IfcDoor     OverallHeight           exporter  -                     2026-2027  from=geometria_do_símbolo_original_(altura_mínima)
+IfcDoor     OverallWidth            exporter  -                     2026-2027  from=geometria_do_símbolo_original_(largura_mínima)
+IfcWindow   OverallHeight           exporter  -                     2026-2027  from=geometria_do_símbolo_original_(altura_mínima)
+IfcWindow   OverallWidth            exporter  -                     2026-2027  from=geometria_do_símbolo_original_(largura_mínima)
 
 # Objeto de tipo: SetTypeObject grava os conjuntos de propriedades do tipo e SetTypeProduct a geometria do tipo
-IfcTypeObject  HasPropertySets      exporter  -                     2027  from=conjuntos_de_propriedades_do_tipo
-IfcTypeProduct RepresentationMaps   exporter  -                     2027  from=geometria_do_tipo
+IfcTypeObject  HasPropertySets      exporter  -                     2026-2027  from=conjuntos_de_propriedades_do_tipo
+IfcTypeProduct RepresentationMaps   exporter  -                     2026-2027  from=geometria_do_tipo
 # IfcSpaceType (CreateSpaceType) usa o mesmo SetElementType dos tipos de elemento
-IfcSpatialElementType ElementType   override  IfcElementType,IfcObjectType  2027
+IfcSpatialElementType ElementType   override  IfcElementType,IfcObjectType  2026-2027
 # CreateDoorType/CreateWindowType: FamilyInstanceExporter passa paramTakesPrecedence = false ("For Revit, this is currently
 # always false"); fora da Reference View
-IfcDoorType    ParameterTakesPrecedence  none  -                    2027  cause=fixed:false
-IfcWindowType  ParameterTakesPrecedence  none  -                    2027  cause=fixed:false
+IfcDoorType    ParameterTakesPrecedence  none  -                    2026-2027  cause=fixed:false
+IfcWindowType  ParameterTakesPrecedence  none  -                    2026-2027  cause=fixed:false
 # CreateFurnitureType: FamilyInstanceExporter passa null; o exportador lê IfcAssemblyPlace no tipo (GetOverrideStringValue),
 # aceita FACTORY ou SITE e escreve NOTDEFINED no resto
-IfcFurnitureType AssemblyPlace      override  IfcAssemblyPlace      2027  fallback==NOTDEFINED
+IfcFurnitureType AssemblyPlace      override  IfcAssemblyPlace      2026-2027  fallback==NOTDEFINED
 
 # Escada: CreateStairFlight escreve número e cotas dos degraus só antes do IFC4 ("Deprecated for IFC4"); o IFC 2x3 tem
 # NumberOfRiser, o IFC4 e o 4.3 NumberOfRisers
-IfcStairFlight NumberOfRiser        exporter  -                     2027  schemas=IFC2X3 from=lance_da_escada
-IfcStairFlight NumberOfTreads       exporter  -                     2027  schemas=IFC2X3 from=lance_da_escada
-IfcStairFlight RiserHeight          exporter  -                     2027  schemas=IFC2X3 from=escada
-IfcStairFlight TreadLength          exporter  -                     2027  schemas=IFC2X3 from=escada
-IfcStairFlight NumberOfRisers       none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcStairFlight NumberOfTreads       none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcStairFlight RiserHeight          none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcStairFlight TreadLength          none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcStairFlight NumberOfRiser        exporter  -                     2026-2027  schemas=IFC2X3 from=lance_da_escada
+IfcStairFlight NumberOfTreads       exporter  -                     2026-2027  schemas=IFC2X3 from=lance_da_escada
+IfcStairFlight RiserHeight          exporter  -                     2026-2027  schemas=IFC2X3 from=escada
+IfcStairFlight TreadLength          exporter  -                     2026-2027  schemas=IFC2X3 from=escada
+IfcStairFlight NumberOfRisers       none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcStairFlight NumberOfTreads       none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcStairFlight RiserHeight          none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcStairFlight TreadLength          none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
 
 # Estaca: PileExporter e PartExporter passam constructionType = null; SetSpecificEnumAttr valida "" e escreve NOTDEFINED
-IfcPile     ConstructionType        none      -                     2027  cause=fixed:NOTDEFINED
+IfcPile     ConstructionType        none      -                     2026-2027  cause=fixed:NOTDEFINED
 # Montagem: AssemblyInstanceExporter passa IFCAssemblyPlace.NotDefined (CreateGenericIFCEntity também)
-IfcElementAssembly AssemblyPlace    none      -                     2027  cause=fixed:NOTDEFINED
+IfcElementAssembly AssemblyPlace    none      -                     2026-2027  cause=fixed:NOTDEFINED
 
 # Armadura e fixador: CreateReinforcingBar/Mesh, SetReinforcingElement e o fixador (SetSpecificEntityData) escrevem estes
 # atributos só antes do IFC4
-IfcReinforcingElement SteelGrade    exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingElement SteelGrade    none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingBar NominalDiameter   exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingBar CrossSectionArea  exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingBar BarLength         exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingBar BarRole           exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingBar BarSurface        exporter  -                     2027  schemas=IFC2X3 from=armadura
-IfcReinforcingBar NominalDiameter   none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingBar CrossSectionArea  none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingBar BarLength         none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingBar BarSurface        none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh MeshLength                      exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh MeshWidth                       exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh LongitudinalBarNominalDiameter  exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh TransverseBarNominalDiameter    exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh LongitudinalBarCrossSectionArea exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh TransverseBarCrossSectionArea   exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh LongitudinalBarSpacing          exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh TransverseBarSpacing            exporter  -  2027  schemas=IFC2X3 from=tela_soldada
-IfcReinforcingMesh MeshLength                      none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh MeshWidth                       none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh LongitudinalBarNominalDiameter  none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh TransverseBarNominalDiameter    none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh LongitudinalBarCrossSectionArea none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh TransverseBarCrossSectionArea   none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh LongitudinalBarSpacing          none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcReinforcingMesh TransverseBarSpacing            none      -  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcMechanicalFastener NominalDiameter  exporter  -                  2027  schemas=IFC2X3 from=COUPLER_WIDTH
-IfcMechanicalFastener NominalLength    exporter  -                  2027  schemas=IFC2X3 from=COUPLER_LENGTH
-IfcMechanicalFastener NominalDiameter  none      -                  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcMechanicalFastener NominalLength    none      -                  2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingElement SteelGrade    exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingElement SteelGrade    none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingBar NominalDiameter   exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingBar CrossSectionArea  exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingBar BarLength         exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingBar BarRole           exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingBar BarSurface        exporter  -                     2026-2027  schemas=IFC2X3 from=armadura
+IfcReinforcingBar NominalDiameter   none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingBar CrossSectionArea  none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingBar BarLength         none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingBar BarSurface        none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh MeshLength                      exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh MeshWidth                       exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh LongitudinalBarNominalDiameter  exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh TransverseBarNominalDiameter    exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh LongitudinalBarCrossSectionArea exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh TransverseBarCrossSectionArea   exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh LongitudinalBarSpacing          exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh TransverseBarSpacing            exporter  -  2026-2027  schemas=IFC2X3 from=tela_soldada
+IfcReinforcingMesh MeshLength                      none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh MeshWidth                       none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh LongitudinalBarNominalDiameter  none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh TransverseBarNominalDiameter    none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh LongitudinalBarCrossSectionArea none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh TransverseBarCrossSectionArea   none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh LongitudinalBarSpacing          none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcReinforcingMesh TransverseBarSpacing            none      -  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcMechanicalFastener NominalDiameter  exporter  -                  2026-2027  schemas=IFC2X3 from=COUPLER_WIDTH
+IfcMechanicalFastener NominalLength    exporter  -                  2026-2027  schemas=IFC2X3 from=COUPLER_LENGTH
+IfcMechanicalFastener NominalDiameter  none      -                  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcMechanicalFastener NominalLength    none      -                  2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
 
 # Estrutura montada pelo exportador: composição de todo elemento espacial (SetSpatialStructureElement), eixos da grade,
 # sentido da porta de conexão (ConnectorExporter, do conector)
-IfcSpatialStructureElement CompositionType exporter  -              2027  from=composição_espacial
-IfcGrid     UAxes                   exporter  -                     2027  from=eixos_da_grade
-IfcGrid     VAxes                   exporter  -                     2027  from=eixos_da_grade
-IfcDistributionPort FlowDirection   exporter  -                     2027  from=sentido_do_conector
+IfcSpatialStructureElement CompositionType exporter  -              2026-2027  from=composição_espacial
+IfcGrid     UAxes                   exporter  -                     2026-2027  from=eixos_da_grade
+IfcGrid     VAxes                   exporter  -                     2026-2027  from=eixos_da_grade
+IfcDistributionPort FlowDirection   exporter  -                     2026-2027  from=sentido_do_conector
 # Fora do alcance do plugin (não são elementos do Revit que a janela lista; ficam sem linha): relações IfcRel*, IfcPropertySet,
 # IfcElementQuantity, IfcDoor/WindowLiningProperties e PanelProperties (lidos de parâmetros como "LiningDepth" pelo
 # DoorWindowUtil), IfcActor/IfcOccupant.
@@ -267,31 +287,31 @@ IfcDistributionPort FlowDirection   exporter  -                     2027  from=s
 # "IfcDoorStyle.ConstructionType" (ou Window), "ConstructionType", "Construction", depois DOOR_/WINDOW_CONSTRUCTION_TYPE.
 # Operação da porta: a mesma do IfcDoorType (parâmetro Operation). Operação da janela: WINDOW_OPERATION_TYPE do símbolo
 # original (só leitura até medir, como no I.18.2). ParameterTakesPrecedence e Sizeable: false fixo no FamilyInstanceExporter.
-IfcDoorStyle   ConstructionType     override  IfcDoorStyle.ConstructionType,ConstructionType,Construction  2027  schemas=IFC2X3 fallback=DOOR_CONSTRUCTION_TYPE
-IfcWindowStyle ConstructionType     override  IfcWindowStyle.ConstructionType,ConstructionType,Construction  2027  schemas=IFC2X3 fallback=WINDOW_CONSTRUCTION_TYPE
-IfcDoorStyle   OperationType        override  Operation             2027  schemas=IFC2X3
-IfcWindowStyle OperationType        exporter  -                     2027  schemas=IFC2X3 from=WINDOW_OPERATION_TYPE_do_símbolo_original
-IfcDoorStyle   ParameterTakesPrecedence none  -                     2027  schemas=IFC2X3 cause=fixed:false
-IfcWindowStyle ParameterTakesPrecedence none  -                     2027  schemas=IFC2X3 cause=fixed:false
-IfcDoorStyle   Sizeable             none      -                     2027  schemas=IFC2X3 cause=fixed:false
-IfcWindowStyle Sizeable             none      -                     2027  schemas=IFC2X3 cause=fixed:false
+IfcDoorStyle   ConstructionType     override  IfcDoorStyle.ConstructionType,ConstructionType,Construction  2026-2027  schemas=IFC2X3 fallback=DOOR_CONSTRUCTION_TYPE
+IfcWindowStyle ConstructionType     override  IfcWindowStyle.ConstructionType,ConstructionType,Construction  2026-2027  schemas=IFC2X3 fallback=WINDOW_CONSTRUCTION_TYPE
+IfcDoorStyle   OperationType        override  Operation             2026-2027  schemas=IFC2X3
+IfcWindowStyle OperationType        exporter  -                     2026-2027  schemas=IFC2X3 from=WINDOW_OPERATION_TYPE_do_símbolo_original
+IfcDoorStyle   ParameterTakesPrecedence none  -                     2026-2027  schemas=IFC2X3 cause=fixed:false
+IfcWindowStyle ParameterTakesPrecedence none  -                     2026-2027  schemas=IFC2X3 cause=fixed:false
+IfcDoorStyle   Sizeable             none      -                     2026-2027  schemas=IFC2X3 cause=fixed:false
+IfcWindowStyle Sizeable             none      -                     2026-2027  schemas=IFC2X3 cause=fixed:false
 # no IFC4 e no 4.3 o estilo não é criado (sai IfcDoorType/IfcWindowType)
-IfcDoorStyle   ConstructionType     none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcDoorStyle   OperationType        none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcDoorStyle   ParameterTakesPrecedence none  -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcDoorStyle   Sizeable             none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcWindowStyle ConstructionType     none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcWindowStyle OperationType        none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcWindowStyle ParameterTakesPrecedence none  -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
-IfcWindowStyle Sizeable             none      -                     2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcDoorStyle   ConstructionType     none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcDoorStyle   OperationType        none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcDoorStyle   ParameterTakesPrecedence none  -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcDoorStyle   Sizeable             none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcWindowStyle ConstructionType     none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcWindowStyle OperationType        none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcWindowStyle ParameterTakesPrecedence none  -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
+IfcWindowStyle Sizeable             none      -                     2026-2027  schemas=IFC4,IFC4X3_ADD2 cause=schema
 
 # IFC 2x3: ShapeType de cobertura, rampa e escada e OperationType do transporte = o tipo predefinido da classificação
-IfcRoof     ShapeType               classification  -               2027  schemas=IFC2X3
-IfcRamp     ShapeType               classification  -               2027  schemas=IFC2X3
-IfcStair    ShapeType               classification  -               2027  schemas=IFC2X3
-IfcTransportElement OperationType   classification  -               2027  schemas=IFC2X3
+IfcRoof     ShapeType               classification  -               2026-2027  schemas=IFC2X3
+IfcRamp     ShapeType               classification  -               2026-2027  schemas=IFC2X3
+IfcStair    ShapeType               classification  -               2026-2027  schemas=IFC2X3
+IfcTransportElement OperationType   classification  -               2026-2027  schemas=IFC2X3
 # capacidades: parâmetros numéricos IfcCapacityByWeight/IfcCapacityByNumber (o plugin ainda só cria parâmetro de comprimento)
-IfcTransportElement CapacityByWeight exporter -                     2027  schemas=IFC2X3 from=parâmetro_IfcCapacityByWeight
-IfcTransportElement CapacityByNumber exporter -                     2027  schemas=IFC2X3 from=parâmetro_IfcCapacityByNumber
+IfcTransportElement CapacityByWeight exporter -                     2026-2027  schemas=IFC2X3 from=parâmetro_IfcCapacityByWeight
+IfcTransportElement CapacityByNumber exporter -                     2026-2027  schemas=IFC2X3 from=parâmetro_IfcCapacityByNumber
 # CreateDistributionControlElement não é chamada por nenhum exportador do 2027
-IfcDistributionControlElement ControlElementId none -               2027  schemas=IFC2X3 cause=null
+IfcDistributionControlElement ControlElementId none -               2026-2027  schemas=IFC2X3 cause=null

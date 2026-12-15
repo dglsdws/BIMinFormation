@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Autodesk.Revit.DB;
+using BIMinFormation.Core.Mapping;
 using BIMinFormation.Ids;
 
 namespace BIMinFormation.Revit.Adapter
@@ -50,24 +51,105 @@ namespace BIMinFormation.Revit.Adapter
 
             if (parameterTemplate != null) options.AddOption("PropertyMapping", parameterTemplate);
 
-            return Export(document, folder, name, options, prepare: document =>
-            {
-                // 2026: the exporter ignores these three options and reads quantities, common sets and Revit sets from the session
-                // parameter template, which the export window fills from the configuration (2027 without a named template reads the
-                // options again; filling it does no harm)
-                var template = IFCParameterTemplate.GetOrCreateInSessionTemplate(document);
-                template.ExportIFCBaseQuantities = baseQuantities;
-                template.ExportIFCCommonPropertySets = commonPropertySets;
-                template.ExportRevitElementParameters = false;
-                // the session template may keep these on from an earlier export by hand (report of 14/12/2026, 2.1)
-                template.ExportRevitMaterialParameters = false;
-                template.ExportRevitSchedules = false;
-#if REVIT2027
-                // 2027: the user sets come from the document; written only during the export (the transaction is rolled back)
-                if (propertySetsFile != null) Revit2027Export.WriteUserPropertySets(document, propertySetsFile);
-#endif
-            });
+            return Export(document, folder, name, options, prepare: document => Session(document, baseQuantities, commonPropertySets, propertySetsFile));
         }
+
+        /// <summary>
+        /// 2026: the exporter ignores the set and quantity options and reads them from the session parameter template, which
+        /// the export window fills from the configuration (2027 without a named template reads the options again; filling it
+        /// does no harm). 2027: the user sets come from the document; written only during the export (the transaction is
+        /// rolled back).
+        /// </summary>
+        private static void Session(Document document, bool baseQuantities, bool commonPropertySets, string? propertySetsFile)
+        {
+            var template = IFCParameterTemplate.GetOrCreateInSessionTemplate(document);
+            template.ExportIFCBaseQuantities = baseQuantities;
+            template.ExportIFCCommonPropertySets = commonPropertySets;
+            template.ExportRevitElementParameters = false;
+            // the session template may keep these on from an earlier export by hand (report of 14/12/2026, 2.1)
+            template.ExportRevitMaterialParameters = false;
+            template.ExportRevitSchedules = false;
+#if REVIT2027
+            if (propertySetsFile != null) Revit2027Export.WriteUserPropertySets(document, propertySetsFile);
+#endif
+        }
+
+        /// <summary>
+        /// The Export window (plan, I.27): exports to <paramref name="path"/> with a saved configuration of the Revit export
+        /// window (<see cref="ExportConfiguration.ForExport"/>), each key turned into an exporter option as the revit-ifc does
+        /// (<c>Release_27.x.x</c>, <c>IFCExportConfiguration.UpdateOptions</c>). Linked files are exported by the Revit
+        /// window, not by the exporter, so they do not come out here.
+        /// </summary>
+        internal static string Export(Document document, string path, JsonMap configuration, ElementId activeView, ExportSetup setup)
+        {
+            var options = new IFCExportOptions();
+            bool viewFilter = configuration.GetBool("VisibleElementsOfCurrentView") && activeView != ElementId.InvalidElementId;
+            options.FilterViewId = viewFilter ? activeView : ElementId.InvalidElementId;
+            var values = configuration.Options().ToList();
+            bool template = values.Any(v => v.Key == "PropertyMapping" && v.Value.Length > 0);
+            var version = IFCVersion.IFC4;
+            foreach (var (key, text) in values.Select(v => (v.Key, v.Value)))
+            {
+                switch (key)
+                {
+                    case "Name":
+                        options.AddOption("ConfigName", text);
+                        break;
+                    case "IFCVersion":
+                        if (int.TryParse(text, out int number)) version = (IFCVersion)number;
+                        else if (Enum.TryParse(text, out IFCVersion named)) version = named;
+                        options.FileVersion = version;
+                        break;
+                    case "ActivePhaseId":
+                        if (!viewFilter && long.TryParse(text, out long phase) && phase > 0 && document.GetElement(new ElementId(phase)) is Phase)
+                            options.AddOption(key, text);
+                        break;
+                    case "SpaceBoundaries":
+                        if (int.TryParse(text, out int level)) options.SpaceBoundaryLevel = level;
+                        break;
+                    case "SplitWallsAndColumns":
+                        options.WallAndColumnSplitting = text == "true";
+                        break;
+                    case "VisibleElementsOfCurrentView":
+                    case "IsBuiltIn":
+                    case "IsInSession":
+                    case "ActiveViewId":
+                        break;
+                    case "PropertyMapping":
+                        if (text.Length > 0) options.AddOption(key, text);
+                        break;
+                    case "ExportIFCCommonPropertySets":
+                    case "ExportInternalRevitPropertySets":
+                    case "ExportBaseQuantities":
+                    case "ExportMaterialPsets":
+                    case "ExportSchedulesAsPsets":
+                    case "ExportUserDefinedPsets":
+                        if (!template) options.AddOption(key, text);
+                        break;
+                    default:
+                        options.AddOption(key, text);
+                        break;
+                }
+            }
+
+            // steel only in the IFC2x3 views (CanIncludeSteelElements)
+            if (version != IFCVersion.IFC2x3 && version != IFCVersion.IFC2x3CV2 && version != IFCVersion.IFCCOBIE
+                && version != IFCVersion.IFC2x3FM && version != IFCVersion.IFC2x3BFM)
+            {
+                options.AddOption("IncludeSteelElements", "false");
+            }
+
+            options.ExportBaseQuantities = setup.BaseQuantities;
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            string name = Path.GetFileNameWithoutExtension(path);
+            return Export(document, folder, name, options,
+                prepare: document => Session(document, setup.BaseQuantities, setup.CommonPropertySets, setup.PropertySetsFile));
+        }
+
+        /// <summary>The configuration asks for linked files, which only the Revit export window exports.</summary>
+        internal static bool AsksLinks(JsonMap configuration) =>
+            configuration.Options().FirstOrDefault(v => v.Key == "ExportLinkedFiles").Value is { } links
+            && links.Length > 0 && links != "0" && links != "false" && links != "DontExport";
 
         /// <summary>
         /// Warnings the exporter raised in the last export, with the categories of the elements (e.g. "An unexpected error

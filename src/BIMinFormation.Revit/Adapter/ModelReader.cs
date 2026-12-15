@@ -438,6 +438,12 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             if (schema.Entity(entity) != null && !schema.IsSubtypeOf(entity, "IfcProduct")) return "IfcBuildingElementProxy";
+            // IfcGeographicElement is IFC4 on: in IFC2x3 a Site family goes out as proxy (measured in 2026 and 2027 on
+            // 14/12/2026, suite "IfcSite de um elemento do modelo")
+            if (schema.Entity(entity) == null && string.Equals(entity, "IfcGeographicElement", StringComparison.OrdinalIgnoreCase))
+            {
+                return "IfcBuildingElementProxy";
+            }
 #if REVIT2027
             // only the 2027 exporter: measured in Revit 2026 (IFC 4.3, families with a type) they keep the entity
             if (schema.Version == IfcSchemaVersion.Ifc4X3Add2
@@ -639,7 +645,7 @@ namespace BIMinFormation.Revit.Adapter
         {
             var session = new Session();
             // as ModelCache.Read: the storeys too (the container of the elements), the systems only by relation
-            var model = ModelElements(document);
+            var model = ProductElements(document, ModelElements(document), schema);
             return new ModelState(schema, model.Concat(Storeys(document, model)).Select(e => Read(e, session)).ToList(), ReadSystems(document));
         }
 
@@ -656,9 +662,61 @@ namespace BIMinFormation.Revit.Adapter
                 .Where(t => !t.IsSiteSubRegion).OrderBy(t => t.Id.IdValue()).FirstOrDefault();
 
         /// <summary>
-        /// <c>IfcProject</c>, <c>IfcBuilding</c> and (without a site topography) <c>IfcSite</c>: the exporter writes their
-        /// properties from the Project Information parameters (checked in 2023, 2025, 2026 and 2027). Without a GlobalId:
-        /// the exporter gives them project-level GUIDs, not the export id of an element.
+        /// The model element the exporter writes as the <c>IfcSite</c> (Exporter.ExportSite, the same in revit-ifc
+        /// Release_26.x.x and Release_27.x.x): the first topography surface, else the first element whose entity is IfcSite
+        /// (IfcExportAs on the instance or the type, or the category mapping: a family of the Site category), by element id.
+        /// <c>null</c> = the site comes from Project Information ("Default"). Measured on 14/12/2026 in Revit 2026 with the
+        /// Snowdon Towers sample: the first Site family ("Parking Symbol - ADA") became the IfcSite, the other 74 IfcGeographicElement.
+        /// </summary>
+        public static Element? SiteElement(Document document)
+        {
+            if (SiteTopography(document) is { } topography) return topography;
+            var candidates = new FilteredElementCollector(document).OfCategory(BuiltInCategory.OST_Site).WhereElementIsNotElementType().ToElements()
+                .Concat(new FilteredElementCollector(document).WhereElementIsNotElementType()
+                    .WherePasses(new ElementParameterFilter(ParameterFilterRuleFactory.CreateBeginsWithRule(
+                        new ElementId(BuiltInParameter.IFC_EXPORT_ELEMENT_AS), "IfcSite"))).ToElements());
+            var siteTypes = new FilteredElementCollector(document).WhereElementIsElementType()
+                .WherePasses(new ElementParameterFilter(ParameterFilterRuleFactory.CreateBeginsWithRule(
+                    new ElementId(BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS), "IfcSite"))).ToElementIds();
+            foreach (var typeId in siteTypes)
+            {
+                candidates = candidates.Concat(new FilteredElementCollector(document).WherePasses(new FamilyInstanceFilter(document, typeId)).ToElements());
+            }
+
+            return candidates.GroupBy(e => e.Id.IdValue()).Select(g => g.First()).OrderBy(e => e.Id.IdValue())
+                .FirstOrDefault(e => IsModelPart(e)
+                                     && string.Equals(SiteEntity(e, document.GetElement(e.GetTypeId()) as ElementType), "IfcSite", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// The model element of the site goes out also as its own product only in Revit 2027 from IFC4 on: the IfcSite without
+        /// geometry plus an IfcGeographicElement with it (SiteExporter.ExportElementAsSiteWithGeographicElement). In 2026 and
+        /// in IFC2x3 it is only the IfcSite, and it leaves the Elements list.
+        /// </summary>
+        public static bool AlsoProduct(IfcSchemaVersion schema) => RevitYear >= 2027 && schema != IfcSchemaVersion.Ifc2X3;
+
+        /// <summary>The elements read as themselves: without the site element when it is only the IfcSite (<see cref="AlsoProduct"/>).</summary>
+        public static IList<Element> ProductElements(Document document, IList<Element> model, IfcSchemaVersion schema)
+        {
+            if (AlsoProduct(schema) || !(SiteElement(document) is { } site)) return model;
+            return model.Where(e => e.Id != site.Id).ToList();
+        }
+
+        /// <summary>The state id of the IfcSite: the site element, or Project Information, with <see cref="SiteSuffix"/>.</summary>
+        public static string SiteStateId(Document document) =>
+            ((SiteElement(document) ?? (Element?)document.ProjectInformation)?.Id.IdValue().ToString() ?? "") + SiteSuffix;
+
+        /// <summary>
+        /// The path of an attribute as read on <paramref name="element"/>: on a model element that is the site, the IfcSite
+        /// lines read the element's own parameters (<see cref="AttributePath.ForElement"/>), after Project Information's.
+        /// </summary>
+        public static AttributePath? PathFor(Element element, AttributePath? path) =>
+            path != null && path.ElementParameters.Count > 0 && !(element is ProjectInfo) ? path.ForElement() : path;
+
+        /// <summary>
+        /// <c>IfcProject</c>, <c>IfcBuilding</c> and <c>IfcSite</c>: the exporter writes their properties from the Project
+        /// Information parameters (checked in 2023, 2025, 2026 and 2027), the site also from its model element when there is
+        /// one (<see cref="SiteElement"/>). Without a GlobalId of an element: the exporter gives them project-level GUIDs.
         /// </summary>
         public List<ElementState> ReadProjectLevel(Document document)
         {
@@ -666,13 +724,13 @@ namespace BIMinFormation.Revit.Adapter
             if (info == null) return new List<ElementState>();
             var session = new Session();
             string id = info.Id.IdValue().ToString();
-            var states = new List<ElementState>
+            var site = SiteElement(document) ?? info;
+            return new List<ElementState>
             {
                 Read(info, session, "IfcProject", id + ProjectSuffix, ProjectLevelGuid(document, "IfcProject")),
                 Read(info, session, "IfcBuilding", id, ProjectLevelGuid(document, "IfcBuilding")),
+                Read(site, session, "IfcSite", site.Id.IdValue() + SiteSuffix, ProjectLevelGuid(document, "IfcSite")),
             };
-            if (SiteTopography(document) == null) states.Add(Read(info, session, "IfcSite", id + SiteSuffix, ProjectLevelGuid(document, "IfcSite")));
-            return states;
         }
 
         /// <summary>
@@ -885,15 +943,16 @@ namespace BIMinFormation.Revit.Adapter
                          .Select(p => p.Attribute).Distinct())
             {
                 if (plainRun) break;
-                var path = AttributePaths.Find(_schema, pathEntity, attribute, RevitYear);
+                var path = PathFor(element, AttributePaths.Find(_schema, pathEntity, attribute, RevitYear));
                 if (path == null || path.Kind is not (AttributePathKind.Override or AttributePathKind.BuiltIn)) continue;
-                string? value = path.Kind == AttributePathKind.BuiltIn
+                // the site element: the Site* of Project Information first (SiteExporter.ExportSiteBase)
+                string? value = ProjectValue(element, path) ?? (path.Kind == AttributePathKind.BuiltIn
                     ? Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null
                     : path.OnType // read by the exporter on the type, by its own name (WINDOW_PARTITIONING_TYPE, plan I.16 V2)
                         ? (path.ReadsOriginal && OriginalSymbols.Of(element) is { } original // the hidden copy it reads (I.18.2)
                             ? path.Parameters.Select(p => PathText(original.LookupParameter(p), path)).FirstOrDefault(v => v != null)
                             : path.Parameters.Select(p => PathText(typeIndex?.Get(p), path)).FirstOrDefault(v => v != null))
-                        : path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(typeIndex?.Get(p + "[Type]"), path)).FirstOrDefault(v => v != null);
+                        : path.Parameters.Select(p => PathText(own.Get(p), path) ?? PathText(typeIndex?.Get(p + "[Type]"), path)).FirstOrDefault(v => v != null));
                 value ??= Fallback(element, path, a => attributes.TryGetValue(a, out var known) && !known.IsEmpty ? known.ToString() : null);
                 if (value != null)
                 {
@@ -962,7 +1021,7 @@ namespace BIMinFormation.Revit.Adapter
         /// </summary>
         /// <summary>
         /// IfcBuilding in IfcSite in IfcProject (IfcRelAggregates, as every export of Revit writes them; report of 14/12/2026,
-        /// 2.4). The site is the topography surface when there is one (2023), else the Project Information.
+        /// 2.4). The site is its model element when there is one (<see cref="SiteElement"/>), else the Project Information.
         /// </summary>
         private static ElementRelations? ProjectLevelRelations(Document document, string entity)
         {
@@ -971,7 +1030,7 @@ namespace BIMinFormation.Revit.Adapter
             string id = info.Id.IdValue().ToString();
             if (string.Equals(entity, "IfcBuilding", StringComparison.OrdinalIgnoreCase))
             {
-                return new ElementRelations(aggregate: SiteTopography(document)?.Id.IdValue().ToString() ?? id + SiteSuffix);
+                return new ElementRelations(aggregate: SiteStateId(document));
             }
 
             return string.Equals(entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
@@ -1157,22 +1216,26 @@ namespace BIMinFormation.Revit.Adapter
                 return ("IfcBuildingStorey", EntityOrigin.Inferred);
             }
 
+            // the site topography is the IfcSite (state SiteSuffix, ReadProjectLevel); as itself, where it also goes out
+            // (AlsoProduct), it is an IfcGeographicElement
             if (element is Autodesk.Revit.DB.Architecture.TopographySurface topography && !topography.IsSiteSubRegion
                 && SiteTopography(element.Document)?.Id == element.Id)
             {
-                return ("IfcSite", EntityOrigin.Inferred);
+                return ("IfcGeographicElement", EntityOrigin.Inferred);
             }
 
+            // IfcExportAs = IfcSite: the first one is the site (SiteElement, its own state) and, as an element, an
+            // IfcGeographicElement as the others of the Site category (Exporter.ExportSite)
             string? instance = Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS);
             if (instance != null)
             {
-                return (StripPredefined(instance), EntityOrigin.Instance);
+                return (NotSite(StripPredefined(instance)), EntityOrigin.Instance);
             }
 
             string? typeValue = type == null ? null : Text(type, BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS);
             if (typeValue != null)
             {
-                return (StripPredefined(typeValue), EntityOrigin.Type);
+                return (NotSite(StripPredefined(typeValue)), EntityOrigin.Type);
             }
 
             // a wall of a curtain type goes out as IfcCurtainWall (measured in Revit 2023 to 2027)
@@ -1190,12 +1253,26 @@ namespace BIMinFormation.Revit.Adapter
             long id = element.Category.Id.IdValue();
             return CategoryEntities.TryGetValue((BuiltInCategory)id, out string? mapped) ? (mapped, EntityOrigin.Inferred)
                 // a site component (family of the Site category) goes out as IfcGeographicElement, not as the IfcSite of the
-                // mapping file (the site itself is Project Information; measured in Revit 2027 with the Snowdon Towers sample)
+                // mapping file: the first one is also the IfcSite (SiteElement, measured in Revit 2026 with the Snowdon Towers sample)
                 : FromExporterFile(element, out var fromFile)
                     ? ((element is FamilyInstance || element is DirectShape) && string.Equals(fromFile.Entity, "IfcSite", StringComparison.OrdinalIgnoreCase)
                         ? "IfcGeographicElement" : fromFile.Entity, EntityOrigin.Inferred)
                 : ("IfcBuildingElementProxy", EntityOrigin.Inferred);
         }
+
+        private static string NotSite(string entity) =>
+            string.Equals(entity, "IfcSite", StringComparison.OrdinalIgnoreCase) ? "IfcGeographicElement" : entity;
+
+        /// <summary>
+        /// The entity the exporter's GetPotentialProductExportType gives the element (instance IfcExportAs, then the type's, then
+        /// the category): <c>IfcSite</c> marks a candidate to the site (<see cref="SiteElement"/>).
+        /// </summary>
+        private static string? SiteEntity(Element element, ElementType? type) =>
+            Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) is { } instance ? StripPredefined(instance)
+            : type != null && Text(type, BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS) is { } typeValue ? StripPredefined(typeValue)
+            : element.Category != null && CategoryEntities.TryGetValue((BuiltInCategory)element.Category.Id.IdValue(), out string? mapped) ? mapped
+            : FromExporterFile(element, out var fromFile) ? fromFile.Entity
+            : null;
 
         /// <summary>
         /// The predefined type the user gave the element: IfcExportType, else the part after the dot of IfcExportAs
@@ -1474,7 +1551,8 @@ namespace BIMinFormation.Revit.Adapter
         /// </summary>
         public static string? ValueOf(Element element, AttributePath path, Func<string, string?>? attribute = null)
         {
-            string? value = path.Kind switch
+            path = PathFor(element, path)!;
+            string? value = ProjectValue(element, path) ?? path.Kind switch
             {
                 AttributePathKind.BuiltIn => Enum.TryParse(path.Detail, out BuiltInParameter field) ? Text(element, field) : null,
                 AttributePathKind.Override when path.OnType => path.Parameters
@@ -1497,12 +1575,31 @@ namespace BIMinFormation.Revit.Adapter
         /// What the exporter writes when the parameters of the path are empty (option <c>fallback</c> of the paths file):
         /// a Revit field, the element name, another attribute or a fixed text; <c>null</c> = nothing.
         /// </summary>
+        /// <summary>
+        /// The value of the Project Information parameters a site element path reads first (<see cref="AttributePath.ProjectParameters"/>:
+        /// SiteName…, which win over the element's); <c>null</c> when empty or not a site element path.
+        /// </summary>
+        public static string? ProjectValue(Element element, AttributePath path) =>
+            path.ProjectParameters.Count == 0 || element.Document.ProjectInformation is not { } info ? null
+                : path.ProjectParameters.Select(p => PathText(info.LookupParameter(p), path)).FirstOrDefault(v => v != null);
+
         public static string? Fallback(Element element, AttributePath path, Func<string, string?>? attribute = null)
         {
             string? fallback = path.Fallback;
             if (fallback == null) return null;
             if (fallback.StartsWith("=", StringComparison.Ordinal)) return fallback.Substring(1);
             if (fallback == "name") return string.IsNullOrWhiteSpace(element.Name) ? null : element.Name;
+            // the site element (AttributePath.ForElement): its IFC name, NamingUtil.GetIFCName
+            if (fallback == "ifcname") return ExporterAttribute(element, "Name");
+            // the site element with elementorder=first: the Project Information parameters after the element's, then the rest
+            if (fallback.StartsWith("project:", StringComparison.Ordinal))
+            {
+                string[] parts = fallback.Substring(8).Split(new[] { '|' }, 2);
+                var info = element.Document.ProjectInformation;
+                string? project = info == null ? null
+                    : parts[0].Split(',').Select(p => PathText(info.LookupParameter(p), path)).FirstOrDefault(v => v != null);
+                return project ?? (parts.Length > 1 ? Fallback(element, path.WithFallback(parts[1]), attribute) : null);
+            }
             // the type object (plan I.17 lote T): "Family:Type" is its Name in the IFC (NamingUtil.GetIFCBaseName), the Revit id its Tag
             if (fallback == "typename") return element is ElementType named ? TypeObjectName(named) : null;
             if (fallback == "typeid") return element is ElementType ? element.Id.IdValue().ToString() : null;
