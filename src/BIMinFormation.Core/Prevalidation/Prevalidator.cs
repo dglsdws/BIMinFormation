@@ -313,7 +313,7 @@ namespace BIMinFormation.Core.Prevalidation
                     // measured: the exporter writes it from the model (see ValueOrigins.CalculatedStandard); like a quantity it
                     // calculates, unless the .ids asks a value, which only the IFC shows
                     string? calculated = property.PropertySet is SimpleValue setName && property.BaseName is SimpleValue propertyName
-                        ? ValueOrigins.CalculatedStandard(setName.Text, propertyName.Text)
+                        ? ValueOrigins.CalculatedStandard(setName.Text, propertyName.Text, schema, exporter)
                         : null;
                     if (calculated != null)
                     {

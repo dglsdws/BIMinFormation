@@ -789,7 +789,7 @@ namespace BIMinFormation.Revit.Services
                         cell.Parameter = requirement.PropertySet + "." + requirement.Name + (cell.OnType ? "[Type]" : "");
                         if (origin.Origin == ValueOrigin.StandardParameter)
                         {
-                            cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!);
+                            cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!, context.SchemaCatalog, context.Exporter);
                             // a link (I.10 F3) is copied to the standard parameter the exporter reads (I.14 R3-03: it was
                             // saved in the profile and never read)
                             cell.AcceptsLink = true;

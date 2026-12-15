@@ -64,12 +64,14 @@ namespace BIMinFormation.Revit.UI
             void ViewEnabled() => _view.Enabled = SchemaChoice is null or "IFC4";
             _schema.SelectedIndexChanged += (s, e) => ViewEnabled();
             ViewEnabled();
-            _clean.Text = Tr.T("Exportar higienizado");
+            _clean.Text = Tr.T("Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)");
             _clean.Checked = clean;
             _bases = bases.ToList();
             foreach (string name in _bases) _base.Items.Add(name);
             _base.SelectedIndex = Math.Max(0, _bases.IndexOf(chosenBase));
             _path.Text = path;
+            Shown += (s, e) => ShowFileName();
+            _path.Leave += (s, e) => ShowFileName();
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(UiKit.Px(10)), AutoScroll = true };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(150)));
@@ -100,7 +102,7 @@ namespace BIMinFormation.Revit.UI
             Row(Tr.T("Versão IFC:"), _schema);
             Note(Tr.T("Automático usa o esquema que os .ids pedem. A versão é a mesma das Configurações e vale para o projeto."));
             Row(Tr.T("Vista (IFC4):"), _view);
-            Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Só o IFC4 tem as duas no exportador do Revit; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na única vista que ele tem."));
+            Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Aqui a escolha vale para o IFC4; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na Design Transfer View."));
             Row("", _clean);
             Note(Tr.T("Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam."));
             Row(Tr.T("Configuração base:"), _base);
@@ -133,6 +135,21 @@ namespace BIMinFormation.Revit.UI
             CancelButton = cancel;
         }
 
+        private readonly ToolTip _pathTip = new ToolTip();
+
+        /// <summary>
+        /// A long path shows its end, the .ifc name, and the whole path in the tip (test report of 15/12/2026: the box showed the
+        /// start of the path and cut the file name).
+        /// </summary>
+        private void ShowFileName()
+        {
+            _pathTip.SetToolTip(_path, _path.Text);
+            if (!_path.IsHandleCreated) return;
+            _path.SelectionStart = _path.Text.Length;
+            _path.SelectionLength = 0;
+            _path.ScrollToCaret();
+        }
+
         private void PickFile()
         {
             string current = _path.Text.Trim().Trim('"');
@@ -146,6 +163,7 @@ namespace BIMinFormation.Revit.UI
             };
             if (picker.ShowDialog(this) != DialogResult.OK) return;
             _path.Text = picker.FileName;
+            ShowFileName();
         }
 
         private void Confirm()

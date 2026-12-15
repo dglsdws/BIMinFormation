@@ -533,8 +533,10 @@ namespace BIMinFormation.Revit.UI
             menu.Items.Add(_clear);
             menu.Items.Add(_ungroup);
             menu.Opening += (s, e) => _ungroup.Visible = _grouped;
-            _more = UiKit.MenuButton("⋯", menu, 36);
+            _more = UiKit.MenuButton("•••", menu, 36);
             _more.Margin = UiKit.Px(6, 2, 0, 2);
+            // "•••", not "⋯": the window font has no U+22EF and Windows drew a tiny fallback, read as an empty or disabled
+            // button in the dark theme (test report of 15/12/2026; a larger font did not help)
             _tips.SetToolTip(_more, UiKit.Wrap(Tr.T("Mais ações da classificação")));
             _classification.Controls.Add(_more, 4, 0);
 

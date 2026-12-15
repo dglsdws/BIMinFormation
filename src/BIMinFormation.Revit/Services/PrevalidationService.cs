@@ -170,8 +170,9 @@ namespace BIMinFormation.Revit.Services
                 parts.Add(own[0].ToString() + (own.Count > 1 ? " (+" + (own.Count - 1) + ")" : ""));
             }
 
-            int quantities = relevant.Count(r => r.ByExporter);
-            if (quantities > 0) parts.Add(quantities + Tr.T(" quantidade(s) calculada(s) pelo exportador"));
+            // not only quantities: also standard properties the exporter calculates, such as Pset_WindowCommon.IsExternal
+            int calculated = relevant.Count(r => r.ByExporter);
+            if (calculated > 0) parts.Add(calculated + Tr.T(" valor(es) calculado(s) pelo exportador"));
             return string.Join("; ", parts);
         }
 

@@ -109,9 +109,19 @@ namespace BIMinFormation.Exporter
         /// Where the exporter takes a standard property it writes with no parameter (see <see cref="Calculated"/>);
         /// <c>null</c> = it does not write it by itself.
         /// </summary>
-        public static string? CalculatedStandard(string propertySet, string property)
+        public static string? CalculatedStandard(string propertySet, string property, IfcSchemaCatalog? schema = null,
+            ExporterCatalog? exporter = null)
         {
-            if (!Calculated.TryGetValue((propertySet, property), out string? kind)) return null;
+            if (!Calculated.TryGetValue((propertySet, property), out string? kind))
+            {
+                // the exporter's own definition has a calculator for the empty parameter (e.g. IsExternalCalculator of
+                // Pset_WindowCommon.IsExternal): the same source the fields panel locks the line with (test report of 15/12/2026,
+                // the windows counted pending in Dados and "a conferir" in the pre-validation)
+                return schema != null && exporter != null && ExporterMap.For(exporter.Year)?.Property(schema, propertySet, property)?.Calculator != null
+                    ? Tr.T("calculado pelo exportador")
+                    : null;
+            }
+
             switch (kind)
             {
                 case "IsExternalWall": return Tr.T("calculado pelo exportador (da função do tipo: Exterior é verdadeiro)");

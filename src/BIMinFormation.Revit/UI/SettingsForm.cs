@@ -35,7 +35,7 @@ namespace BIMinFormation.Revit.UI
         };
         private readonly CheckBox _onlyRequested = new CheckBox
         {
-            Text = Tr.T("Exportar só os Pset_ e Qto_ que as fichas pedem"),
+            Text = Tr.T("Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)"),
             AutoSize = true,
         };
         private readonly Label _status = new Label { Dock = DockStyle.Fill, AutoEllipsis = false };
@@ -95,7 +95,7 @@ namespace BIMinFormation.Revit.UI
                 var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(UiKit.Px(10)), AutoScroll = true };
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(150)));
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(140)));
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiKit.Px(190)));
                 page.Controls.Add(layout);
                 tabs.TabPages.Add(page);
                 return layout;
@@ -117,7 +117,12 @@ namespace BIMinFormation.Revit.UI
 
             var project = Page(Tr.T("Projeto"));
             // one button and one window: a .ids file, or a folder read with its subfolders (plan, I.26)
-            Row(project, Tr.T("Fonte dos .ids:"), _source, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickSource()));
+            // Limpar: back to working without .ids (test report of 15/12/2026: only erasing the box, and the status kept the
+            // old folder until the box lost the focus)
+            var sourceButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            sourceButtons.Controls.Add(UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickSource(), 96));
+            sourceButtons.Controls.Add(UiKit.Button(Tr.T("Limpar"), (s, e) => ClearSource(), 70));
+            Row(project, Tr.T("Fonte dos .ids:"), _source, sourceButtons);
             // the summary and the warnings right under the source they describe (no "Situação:" label)
             _status.AutoSize = true;
             _status.Dock = DockStyle.Top;
@@ -125,7 +130,7 @@ namespace BIMinFormation.Revit.UI
             Row(project, "", _status, null, 0);
             // the warnings wrap in the width of the column
             project.Resize += (s, e) => _status.MaximumSize = new Size(Math.Max(UiKit.Px(200), project.ClientSize.Width - UiKit.Px(320)), 0);
-            Row(project, Tr.T("Esquema IFC alvo:"), _schema);
+            Row(project, Tr.T("Versão IFC:"), _schema);
             Row(project, Tr.T("Parâmetros:"), _parameters, UiKit.Button(Tr.T("Selecionar..."), (s, e) => PickParameters()));
             Row(project, "", _onlyRequested);
             Row(project, "", _mapAll);
@@ -176,6 +181,10 @@ namespace BIMinFormation.Revit.UI
             CancelButton = close;
 
             _source.Leave += (s, e) => Evaluate();
+            _source.TextChanged += (s, e) =>
+            {
+                if (_source.Text.Trim().Length == 0) Evaluate(); // emptied: without .ids at once
+            };
             _schema.SelectedIndexChanged += (s, e) => Evaluate();
             Show(Profile);
         }
@@ -263,6 +272,14 @@ namespace BIMinFormation.Revit.UI
             if (picked == null) return;
             _source.Text = picked;
             _legacyFiles = new List<string>();
+            Evaluate();
+        }
+
+        /// <summary>Without .ids: the source emptied (Salvar no projeto keeps it).</summary>
+        private void ClearSource()
+        {
+            _legacyFiles = new List<string>();
+            _source.Text = "";
             Evaluate();
         }
 

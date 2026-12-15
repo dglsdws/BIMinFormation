@@ -78,8 +78,12 @@ namespace BIMinFormation.Revit.Services
             {
                 if (!plugin.Contains(shared.GuidValue)) continue;
                 var filter = new ElementParameterFilter(ParameterFilterRuleFactory.CreateHasValueParameterRule(shared.Id));
-                int withValue = new FilteredElementCollector(document).WhereElementIsNotElementType().WherePasses(filter).GetElementCount()
-                                + new FilteredElementCollector(document).WhereElementIsElementType().WherePasses(filter).GetElementCount();
+                // a text emptied after holding a value still "has value" for Revit (test report of 15/12/2026): it is empty
+                Guid guid = shared.GuidValue;
+                bool Filled(Element element) => element.get_Parameter(guid) is not { StorageType: StorageType.String } text
+                                                || !string.IsNullOrEmpty(text.AsString());
+                int withValue = new FilteredElementCollector(document).WhereElementIsNotElementType().WherePasses(filter).Count(Filled)
+                                + new FilteredElementCollector(document).WhereElementIsElementType().WherePasses(filter).Count(Filled);
                 result.Add(new CleanupCandidate
                 {
                     Id = shared.Id,

@@ -308,6 +308,17 @@ namespace BIMinFormation.Revit.UI
         }
 
         /// <summary>The same meaning in the palette now (a color of either palette); <paramref name="other"/> for any other color.</summary>
+        /// <summary>
+        /// <see cref="Map"/> where the color is known to play <paramref name="role"/>: the white text of a selected row is also
+        /// the window color of the light palette, and was mapped to the dark window (dark text on the blue selection, test
+        /// report of 15/12/2026).
+        /// </summary>
+        internal static Color MapAs(Color color, ThemeRole role, Color other)
+        {
+            int argb = color.ToArgb();
+            return Theme.Light.Role(role).ToArgb() == argb || Theme.Dark.Role(role).ToArgb() == argb ? Theme.Role(role) : Map(color, other);
+        }
+
         internal static Color Map(Color color, Color other)
         {
             int argb = color.ToArgb();
@@ -338,8 +349,8 @@ namespace BIMinFormation.Revit.UI
             grid.GridColor = theme.Border;
             grid.DefaultCellStyle.BackColor = theme.Window;
             grid.DefaultCellStyle.ForeColor = theme.Text;
-            grid.DefaultCellStyle.SelectionBackColor = Map(grid.DefaultCellStyle.SelectionBackColor, theme.Highlight);
-            grid.DefaultCellStyle.SelectionForeColor = Map(grid.DefaultCellStyle.SelectionForeColor, theme.HighlightText);
+            grid.DefaultCellStyle.SelectionBackColor = MapAs(grid.DefaultCellStyle.SelectionBackColor, ThemeRole.Highlight, theme.Highlight);
+            grid.DefaultCellStyle.SelectionForeColor = MapAs(grid.DefaultCellStyle.SelectionForeColor, ThemeRole.HighlightText, theme.HighlightText);
             grid.ColumnHeadersDefaultCellStyle.BackColor = theme.Surface;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = theme.Text;
             grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = theme.Surface;
@@ -365,8 +376,8 @@ namespace BIMinFormation.Revit.UI
         {
             if (!style.BackColor.IsEmpty) style.BackColor = Map(style.BackColor, style.BackColor);
             if (!style.ForeColor.IsEmpty) style.ForeColor = Map(style.ForeColor, style.ForeColor);
-            if (!style.SelectionBackColor.IsEmpty) style.SelectionBackColor = Map(style.SelectionBackColor, style.SelectionBackColor);
-            if (!style.SelectionForeColor.IsEmpty) style.SelectionForeColor = Map(style.SelectionForeColor, style.SelectionForeColor);
+            if (!style.SelectionBackColor.IsEmpty) style.SelectionBackColor = MapAs(style.SelectionBackColor, ThemeRole.Highlight, style.SelectionBackColor);
+            if (!style.SelectionForeColor.IsEmpty) style.SelectionForeColor = MapAs(style.SelectionForeColor, ThemeRole.HighlightText, style.SelectionForeColor);
         }
 
         /// <summary>
@@ -815,6 +826,9 @@ namespace BIMinFormation.Revit.UI
         Done,
         Warning,
         Changed,
+
+        /// <summary>Text of a selected row. Last: white is also the light Window, which comes first in the lookup.</summary>
+        HighlightText,
     }
 
     /// <summary>
@@ -942,6 +956,7 @@ namespace BIMinFormation.Revit.UI
             ThemeRole.Done => Done,
             ThemeRole.Warning => Warning,
             ThemeRole.Changed => Changed,
+            ThemeRole.HighlightText => HighlightText,
             _ => Text,
         };
 

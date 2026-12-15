@@ -742,12 +742,6 @@ namespace BIMinFormation.Revit.UI
         internal void SetBusy(bool busy)
         {
             _busy = busy;
-            if (!busy && (_grid.EditingPanel.UseWaitCursor || _grid.EditingControl?.UseWaitCursor == true))
-            {
-                Log.Info("Wait cursor left in the editing control (I.15 U2): panel " + _grid.EditingPanel.UseWaitCursor
-                         + ", control " + (_grid.EditingControl?.UseWaitCursor == true));
-            }
-
             _grid.EditingPanel.UseWaitCursor = busy;
             if (_grid.EditingControl != null) _grid.EditingControl.UseWaitCursor = busy;
             _apply.Enabled = !busy && _view.Target != null;
@@ -934,8 +928,9 @@ namespace BIMinFormation.Revit.UI
             else if (!_footerApplied)
             {
                 _footer.Text = text;
-                // the count in the color of the lists (pending red)
-                _footer.ForeColor = pending > 0 ? UiKit.Pending : UiKit.Muted;
+                // muted: the count is red in the lists and the summary; the whole sentence in red read as an error (test
+                // report of 15/12/2026)
+                _footer.ForeColor = UiKit.Muted;
             }
 
             ShowSummary(pending, _view.Specifications.Count > 0);

@@ -94,8 +94,8 @@ namespace BIMinFormation.Revit.UI
             _specs.MultiSelect = false;
             _specs.Columns[2].ToolTipText = Tr.T("A pior situação da ficha. A conferir: só o IFC confirma (material, Pset padrão vazio, classificação, atributos que o exportador preenche).");
             _elements.Columns.Add(UiKit.TextColumn(Tr.T("Elemento"), 46, false));
-            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Situação"), 12, false));
-            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Motivo"), 42, false));
+            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Situação"), 16, false));
+            _elements.Columns.Add(UiKit.TextColumn(Tr.T("Motivo"), 38, false));
 
             // tabs → filters and search → content → footer (plan, I.25)
             var top = UiKit.FilterBar();
@@ -389,7 +389,12 @@ namespace BIMinFormation.Revit.UI
                 // a temporary IFC, not the file delivered (usability adjustments, item 2)
                 _summary += Tr.T(" · conferido num IFC temporário (") + Core.Profile.ProfileStatus.Name(probe.Schema)
                                  + ", " + probe.When.ToString("HH:mm") + Tr.T("; para entregar, use Exportar IFC)");
-                var notes = new List<string> { probe.Decided + Tr.T(" verificação(ões) decidida(s) pelo IFC (") + probe.Resolved + Tr.T(" estavam a conferir)") };
+                var notes = new List<string>
+                {
+                    // no "(ões)": the footer broke the line inside the word (test report of 15/12/2026)
+                    probe.Decided + (probe.Decided == 1 ? Tr.T(" verificação decidida pelo IFC (") : Tr.T(" verificações decididas pelo IFC ("))
+                    + probe.Resolved + Tr.T(" estavam a conferir)"),
+                };
                 if (probe.NotExported > 0) notes.Add(probe.NotExported + Tr.T(" não saíram no IFC"));
                 if (probe.NotApplicableInIfc > 0) notes.Add(probe.NotApplicableInIfc + Tr.T(" fora da ficha no IFC"));
                 if (probe.Copies > 0) notes.Add(probe.Copies + Tr.T(" em cópias que o exportador faz (ex.: escada de vários pavimentos)"));
@@ -403,7 +408,7 @@ namespace BIMinFormation.Revit.UI
             }
             else
             {
-                _footer.Text = Tr.T("Ok no modelo: só faltam quantidades do exportador. Duplo clique aproxima.")
+                _footer.Text = Tr.T("Ok no modelo: só faltam valores que o exportador calcula. Duplo clique aproxima.")
                                + (_multistory != null ? " " + _multistory : "");
             }
             // the top: "N de M fichas" and the specifications by their worst situation (plan, I.25 A3)

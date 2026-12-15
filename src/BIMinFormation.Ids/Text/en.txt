@@ -628,6 +628,10 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
  (o tipo da família). Este elemento não tem tipo no Revit, e o 	 (the family type). This element has no type in Revit, and the 
  (vazio: 	 (empty: 
  Preencha no nó do tipo (Família: Tipo), campo 	 Fill it in on the type node (Family: Type), field 
+ das Informações do projeto	 of Project Information
+ das Informações do projeto, que vence o parâmetro 	 of Project Information, which wins over the parameter 
+ do terreno. Para mudar, altere ou esvazie 	 of the site. To change it, edit or empty 
+ em Gerenciar → Informações do projeto.	 in Manage → Project Information.
  grava este atributo do 	 writes this attribute of the 
  nem no 	 nor on the 
  neste atributo do 	 in this attribute of the 
@@ -643,6 +647,7 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
 ): nenhum caminho medido no Revit.	): no path measured in Revit.
 ): não se edita.	): not editable.
 , não o tipo.	, not the type.
+, senão 	, otherwise 
 . A faceta de atributo do .ids confere o 	. The attribute facet of the .ids checks the 
 . Não sai no IFC exportado deste Revit.	. It does not come out in the IFC exported by this Revit.
 . Não se edita.	. Not editable.
@@ -658,6 +663,7 @@ Estrutura do IFC (	IFC structure (
 Estrutura do IFC que o exportador monta (	IFC structure the exporter builds (
 Estrutura do IFC: nenhum caminho medido no Revit.	IFC structure: no path measured in Revit.
 Família:Tipo	Family:Type
+Família:Tipo:Id	Family:Type:Id
 Lido no código do exportador: com o parâmetro vazio, ele calcula este valor (	Read in the exporter's code: with the parameter empty, it calculates this value (
 Lido no código do exportador: ele escreve sempre 	Read in the exporter's code: it always writes 
 Lido no código do exportador: ele nunca escreve este atributo do 	Read in the exporter's code: it never writes this attribute of the 
@@ -674,6 +680,7 @@ O exportador do Revit calcula o GlobalId do tipo só na exportação: não se ed
 O exportador do Revit escreve este valor a partir de: 	The Revit exporter writes this value from: 
 O exportador do Revit escreve este valor: não se edita.	The Revit exporter writes this value: not editable.
 O exportador do Revit grava este atributo, mas o plugin ainda não mapeou de onde vem o valor: confira no IFC exportado.	The Revit exporter writes this attribute, but the plugin has not mapped where the value comes from yet: check it in the exported IFC.
+O exportador escreve o 	The exporter writes 
 O exportador lê 	The exporter reads 
 O valor foi apagado aqui. Aplicar deixa o parâmetro vazio no Revit.	The value was cleared here. Apply leaves the parameter empty in Revit.
 Os elementos escolhidos têm valores diferentes aqui. Um valor informado vale para todos eles.	The chosen elements have different values here. A value entered applies to all of them.
@@ -782,7 +789,7 @@ Defina o esquema IFC alvo em Configurações (os .ids misturam versões).	Set th
 
 # src/BIMinFormation.Revit/Services/PrevalidationService.cs
  (a ficha pede conjuntos de outro tipo)	 (the specification asks for sets of another type)
- quantidade(s) calculada(s) pelo exportador	 quantity(ies) calculated by the exporter
+ valor(es) calculado(s) pelo exportador	 value(s) calculated by the exporter
 ; este elemento é 	; this element is 
 conflito entre fichas: o exportador escreve 	conflict between specifications: the exporter writes 
 falha no IFC	fails in the IFC
@@ -915,12 +922,12 @@ Configuração base:	Base configuration:
 Coordenadas, fase, vista, nível de detalhe e o resto vêm da configuração escolhida (as do projeto, criadas na janela de exportação do Revit). O plugin define a versão, os conjuntos e as quantidades.	Coordinates, phase, view, level of detail and the rest come from the chosen configuration (the project ones, created in the Revit export window). The plugin sets the version, the property sets and the quantities.
 Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam.	Keeps in the IFC only the Pset_ and Qto_ the specifications ask for or that are filled in the model, without the Revit internal, material and schedule sets. The geometry and the mandatory information stay.
 Exportar	Export
-Exportar higienizado	Clean export
+Exportar higienizado (só os Pset_ e Qto_ que as fichas pedem)	Clean export (only the Pset_ and Qto_ the specifications ask for)
 O arquivo já existe. Substituir?	The file already exists. Replace it?
 Opções avançadas abre a janela de exportação do Revit.	Advanced options opens the Revit export window.
 Opções avançadas...	Advanced options...
 Os vínculos só saem pelas Opções avançadas.	Linked files are only exported through Advanced options.
-Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Só o IFC4 tem as duas no exportador do Revit; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na única vista que ele tem.	Reference View: simplified geometry, for coordination and reference. Design Transfer View: fuller geometry, to take the model to another program. Only IFC4 has both in the Revit exporter; IFC2X3 goes out in the Coordination View 2.0 and IFC 4.3 in the only view it has.
+Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Aqui a escolha vale para o IFC4; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na Design Transfer View.	Reference View: simplified geometry, for coordination and review. Design Transfer View: fuller geometry, to take the model to another program. The choice here applies to IFC4; IFC2X3 goes out in Coordination View 2.0 and IFC 4.3 in the Design Transfer View.
 Selecionar...	Select...
 Versão IFC:	IFC version:
 Vista (IFC4):	View (IFC4):
@@ -1082,7 +1089,8 @@ Destino	Destination
  fora da ficha no IFC	 outside the specification in the IFC
  não saíram no IFC	 not exported to the IFC
  tópico(s) em 	 topic(s) in 
- verificação(ões) decidida(s) pelo IFC (	 check(s) decided by the IFC (
+ verificação decidida pelo IFC (	 check decided by the IFC (
+ verificações decididas pelo IFC (	 checks decided by the IFC (
  · conferido num IFC temporário (	 · checked in a temporary IFC (
  · identidade sem ficha: 	 · identity without specification: 
 ". As cores saem com "Tirar as cores" ou ao fechar a janela.	". The colors leave with "Remove the colors" or when the window closes.
@@ -1110,7 +1118,7 @@ Identidade sem ficha (EOI que não casa com nenhuma ficha)	Identity without spec
 Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela).	Shows or hides the compliance panel next to the view (it updates while you model).
 Não deu para conferir no IFC:	Could not check in the IFC:
 Não deu para gravar: 	Could not save: 
-Ok no modelo: só faltam quantidades do exportador. Duplo clique aproxima.	Ok in the model: only the exporter quantities are missing. Double-click zooms in.
+Ok no modelo: só faltam valores que o exportador calcula. Duplo clique aproxima.	Ok in the model: only values the exporter calculates are missing. Double-click zooms to it.
 Painel	Panel
 Painel de conformidade aberto ao lado da vista.	Compliance panel opened next to the view.
 Painel de conformidade fechado.	Compliance panel closed.
@@ -1145,15 +1153,14 @@ Automático (idioma do Revit)	Automatic (Revit language)
 BIMinFormation — Configurações	BIMinFormation — Settings
 Claro	Light
 Escuro	Dark
-Esquema IFC alvo:	Target IFC schema:
 Exportar perfil...	Export profile...
-Exportar só os Pset_ e Qto_ que as fichas pedem	Export only the Pset_ and Qto_ the specifications ask for
 Falha ao ler os .ids: 	Failed to read the .ids files: 
 Fonte dos .ids:	.ids source:
 Fonte inválida: 	Invalid source: 
 Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação.	Generates the PropertySets file of the specifications in use, with the warnings and the export options.
 Idioma:	Language:
 Importar perfil...	Import profile...
+Limpar	Clear
 Limpar parâmetros...	Clean up parameters...
 Manutenção	Maintenance
 Mapear todas as fichas da fonte (por padrão, só as fichas em uso no modelo)	Map all specifications in the source (by default, only those in use in the model)
@@ -1206,10 +1213,3 @@ restrição	restriction
 
 # src/BIMinFormation.Rules/State.cs
  itens)	 items)
-Família:Tipo:Id	Family:Type:Id
- das Informações do projeto	 of Project Information
-O exportador escreve o 	The exporter writes 
- do terreno. Para mudar, altere ou esvazie 	 of the site. To change it, edit or empty 
- em Gerenciar → Informações do projeto.	 in Manage → Project Information.
- das Informações do projeto, que vence o parâmetro 	 of Project Information, which wins over the parameter 
-, senão 	, otherwise 
