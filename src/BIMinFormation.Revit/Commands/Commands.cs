@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -128,6 +129,28 @@ namespace BIMinFormation.Revit.Commands
     /// </summary>
     internal static class DataWindow
     {
+        /// <summary>
+        /// Pre-validation "Abrir em Dados" (plan I.30 F2a): the Elements with the elements given, all chosen, and the
+        /// "Pending" filter; the Revit selection takes them too, so the window that follows it agrees. Inside the queue.
+        /// </summary>
+        public static void OpenElements(UIApplication application, Document document, PluginContext context, ICollection<ElementId> ids)
+        {
+            var uiDocument = application.ActiveUIDocument;
+            if (uiDocument != null && uiDocument.Document.Equals(document)) uiDocument.Selection.SetElementIds(ids);
+            if (SyncedForm.OpenFor<IfcDataForm>(document) is { } open)
+            {
+                if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+                open.Activate();
+                open.ShowElements(ids);
+                return;
+            }
+
+            string parameters = string.IsNullOrEmpty(context.Profile.ParametersFile) ? ParameterWriter.DefaultParametersFile : context.Profile.ParametersFile!;
+            var form = new IfcDataForm(application, document, Commanding.Queue, context, parameters, ElementService.ExpandGroups(document, ids), DataTab.Elements);
+            form.Elements?.Fields.ShowPendingFilter();
+            form.ShowNonModal();
+        }
+
         public static Result Open(ExternalCommandData commandData, ref string message, DataTab? asked)
         {
             try

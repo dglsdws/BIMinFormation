@@ -150,8 +150,88 @@ namespace BIMinFormation.Revit.UI
             cell.Value = value; // CellValueChanged: as typed
         }
 
-        /// <summary>Values typed and not applied yet.</summary>
-        internal bool HasChanges => _typed.Any(p => p.Key.ReadOnly == null && Lines(p.Value) != Lines(p.Key.Initial)) || _links.Count > 0 || OwnerChanges?.Invoke() == true;
+        /// <summary>Values typed and not applied yet: in the item shown or kept from other items (<see cref="_stash"/>).</summary>
+        internal bool HasChanges => HasTyped || _links.Count > 0 || OwnerChanges?.Invoke() == true || _stash.Count > 0;
+
+        /// <summary>Values typed in the item shown and not applied.</summary>
+        private bool HasTyped => _typed.Any(p => p.Key.ReadOnly == null && Lines(p.Value) != Lines(p.Key.Initial));
+
+        /// <summary>
+        /// Changes of the item shown that do not go with it to another item (a link chosen, the classification of the owner):
+        /// leaving the item asks before throwing them away. Typed values do not ask: they are kept (<see cref="_stash"/>).
+        /// </summary>
+        internal bool MustAskToLeave => _links.Count > 0 || OwnerChanges?.Invoke() == true || HasTyped && _viewReader == null;
+
+        /// <summary>
+        /// Given by the owner: called when an item is shown, it returns how to read that item again later (its element, type,
+        /// elements or spatial node), so its values can wait for Apply while another item is shown.
+        /// </summary>
+        internal Func<Func<FieldView?>>? ItemReader;
+
+        /// <summary>Where the values are written when a parameter is missing (the shared parameters file).</summary>
+        internal string ParametersFile => _parametersFile;
+
+        /// <summary>
+        /// Where the entity and predefined type are chosen, said after an entity requirement not met (the Elements: the boxes
+        /// above; the Pre-validation: the Data window).
+        /// </summary>
+        internal Func<FieldView, string>? EntityHint;
+
+        /// <summary>The fields were listed again (another item, the plan of a typed value or of the classification).</summary>
+        internal event Action? Filled;
+
+        /// <summary>How to read the item shown again (<see cref="ItemReader"/>); <c>null</c> = its values cannot wait.</summary>
+        private Func<FieldView?>? _viewReader;
+
+        /// <summary>A typed item kept when the user went to another one: the view, the values by line key and the lines unlocked.</summary>
+        private sealed class Stashed
+        {
+            public FieldView View = null!;
+            public Func<FieldView?> Read = null!;
+            public Dictionary<string, string> ByKey = null!;
+            public HashSet<string> Unlocked = null!;
+        }
+
+        /// <summary>
+        /// Values typed in other items and not applied (user feedback of 16/12/2026, plan I.30 F1): changing the item keeps
+        /// them, without asking; Apply writes all of them in one undo step; coming back to the item shows them again.
+        /// </summary>
+        private readonly Dictionary<string, Stashed> _stash = new Dictionary<string, Stashed>(StringComparer.Ordinal);
+
+        /// <summary>While Apply shows the item written again: what was typed was written, not kept.</summary>
+        private bool _noStash;
+
+        /// <summary>The items kept with values not applied changed (the owner marks them in its list).</summary>
+        internal event Action? StashChanged;
+
+        /// <summary>Ids of the elements (or types) with values kept and not applied, the item shown excluded.</summary>
+        internal HashSet<long> StashedIds => new HashSet<long>(_stash.Values.SelectMany(s =>
+            s.View.Members != null ? s.View.Members.Select(m => m.Target?.Id.IdValue() ?? -1) : new[] { s.View.Target?.Id.IdValue() ?? -1 }));
+
+        /// <summary>Items with values kept (tests).</summary>
+        internal int StashCount => _stash.Count;
+
+        /// <summary>The key of an item: its element or type, or the elements of a multiple choice; <c>null</c> = nothing to keep.</summary>
+        private static string? StashKey(FieldView view) =>
+            view.Members != null ? "m:" + string.Join(",", view.Members.Select(m => m.Target?.Id.IdValue() ?? -1).OrderBy(i => i))
+            : view.Target != null ? "e:" + view.Target.Id.IdValue()
+            : null;
+
+        /// <summary>Keeps what was typed in the item shown (or forgets it, when nothing differs any more).</summary>
+        private void StashShown()
+        {
+            if (_noStash || _viewReader == null || StashKey(_view) is not { } key) return;
+            var byKey = new Dictionary<string, string>(_away, StringComparer.Ordinal);
+            foreach (var pair in _typed.Where(p => p.Key.ReadOnly == null && Lines(p.Value) != Lines(p.Key.Initial))) byKey[pair.Key.Key] = pair.Value;
+            if (byKey.Count > 0)
+            {
+                _stash[key] = new Stashed { View = _view, Read = _viewReader, ByKey = byKey, Unlocked = new HashSet<string>(_unlocked.Select(i => i.Key), StringComparer.Ordinal) };
+            }
+            else
+            {
+                _stash.Remove(key);
+            }
+        }
 
         /// <summary>The owner has changes of its own not applied yet (the classification of the Elements window).</summary>
         internal Func<bool>? OwnerChanges;
@@ -307,6 +387,24 @@ namespace BIMinFormation.Revit.UI
             }
 
             FilterChosen?.Invoke(FilterName);
+        }
+
+        /// <summary>
+        /// The "Pending" filter chosen by the window that shows the panel (Pre-validation, plan I.30 F2): not kept in the
+        /// settings and not passed to the other panels, as a choice of the user is.
+        /// </summary>
+        internal void ShowPendingFilter()
+        {
+            if (IsDisposed || !_required.Enabled) return;
+            _filterFromOther = true;
+            try
+            {
+                SetFilter("pending");
+            }
+            finally
+            {
+                _filterFromOther = false;
+            }
         }
 
         private void OtherFilterChosen(string filter)
@@ -671,6 +769,23 @@ namespace BIMinFormation.Revit.UI
         {
             var byKey = keepTyped ? TypedByKey() : null;
             var unlocked = keepTyped ? new HashSet<string>(_unlocked.Select(i => i.Key), StringComparer.Ordinal) : null;
+            int stashed = _stash.Count;
+            if (!keepTyped)
+            {
+                // another item (or the same one shown again): what was typed here is kept, and what was kept for the new one
+                // comes back, only where it still differs from the model (plan I.30 F1)
+                StashShown();
+                if (!_noStash && StashKey(view) is { } key && _stash.TryGetValue(key, out var back))
+                {
+                    _stash.Remove(key);
+                    var initial = view.Items.GroupBy(i => i.Key).ToDictionary(g => g.Key, g => g.First().Initial, StringComparer.Ordinal);
+                    byKey = back.ByKey.Where(p => !initial.TryGetValue(p.Key, out string? value) || Lines(p.Value) != Lines(value))
+                        .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                    unlocked = back.Unlocked;
+                }
+            }
+
+            if (_stash.Count != stashed || stashed > 0) StashChanged?.Invoke();
             if (_keepAfterApply != null)
             {
                 // read again after an Apply with failures: only what still differs from the model stays typed (what was
@@ -711,6 +826,7 @@ namespace BIMinFormation.Revit.UI
                 foreach (var pair in byKey.Where(p => !keys.Contains(p.Key))) _away[pair.Key] = pair.Value;
             }
 
+            if (!keepTyped || _viewReader == null) _viewReader = view.Target != null || view.Members != null ? ItemReader?.Invoke() : null;
             _extra = extraHeader;
             _apply.Enabled = view.Target != null && !_busy;
             _copy.Enabled = _paste.Enabled = _apply.Enabled;
@@ -866,9 +982,16 @@ namespace BIMinFormation.Revit.UI
             if (_view.Members != null) notes.Add(_view.Members.Count + Tr.T(" elementos: só os campos que todos têm; o valor informado vale para todos."));
             if (_extra != null) notes.Add(_extra);
             if (_view.Notes.Count > 0) notes.Add(string.Join(" ", _view.Notes.Distinct()));
+            // an entity requirement not met (plan I.30 B3): pending, outside the fields
+            var entityFailures = _view.EntityFailures;
+            if (entityFailures.Count > 0) notes.Insert(0, "● " + string.Join("\n● ", entityFailures) + (EntityHint?.Invoke(_view) is { Length: > 0 } hint ? "\n" + hint : ""));
+            _header.ForeColor = entityFailures.Count > 0 ? UiKit.Pending : UiKit.Muted;
             _header.Text = string.Join("\n", notes);
             _header.Visible = notes.Count > 0;
-            _header.Height = notes.Count == 0 ? 0 : TextRenderer.MeasureText(_header.Text, UiKit.Font).Height + UiKit.Px(8);
+            // wrapped at the width of the panel: a sentence of an entity requirement is long (plan I.30 B3)
+            int headerWidth = Math.Max(UiKit.Px(200), (_header.ClientSize.Width > 0 ? _header.ClientSize.Width : ClientSize.Width) - _header.Padding.Horizontal);
+            _header.Height = notes.Count == 0 ? 0
+                : TextRenderer.MeasureText(_header.Text, UiKit.Font, new Size(headerWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + UiKit.Px(8);
 
             // no item (plan, I.25 A2 item 7): only one sentence; header, bar and grid hidden
             bool none = _view.Target == null && _view.Members == null && _view.Items.Count == 0;
@@ -892,12 +1015,15 @@ namespace BIMinFormation.Revit.UI
             _empty.ForeColor = ShowPending && _search.Text.Trim().Length == 0 && _view.Items.Any(i => i.Required) ? UiKit.Done : ForeColor;
             _empty.Text = none
                 ? _extra ?? Tr.T("Escolha um item na lista.")
+                : ShowPending && _search.Text.Trim().Length == 0 && entityFailures.Count > 0
+                ? Tr.T("Nenhum campo pendente; falta o que está acima, na entidade ou no tipo predefinido.")
                 : ShowPending && _search.Text.Trim().Length == 0 && _view.Items.Any(i => i.Required)
                 ? Tr.T("Nada pendente no ") + entity + Tr.T(": tudo o que os .ids exigem está atendido.")
                 : _search.Text.Trim().Length > 0
                 ? Tr.T("Nenhum campo com \"") + _search.Text.Trim() + "\"" + (ShowAll ? "." : (ShowPending ? Tr.T(" entre os pendentes. Escolha Todos para procurar em todos os campos do ") : Tr.T(" entre os exigidos. Escolha Todos para procurar em todos os campos do ")) + entity + ".")
                 : Tr.T("Nenhum campo exigido pelos .ids. Escolha Todos para ver os campos do ") + entity + ".";
-            _empty.ForeColor = none ? UiKit.Muted : _empty.ForeColor;
+            _empty.ForeColor = none ? UiKit.Muted
+                : ShowPending && _search.Text.Trim().Length == 0 && entityFailures.Count > 0 ? UiKit.Pending : _empty.ForeColor;
             FitEmpty();
             _grid.Visible = _rows.Count > 0;
             _grid.ResumeLayout();
@@ -906,6 +1032,7 @@ namespace BIMinFormation.Revit.UI
             _footerApplied = false;
             UpdateCounts();
             UpdateLinkButton();
+            Filled?.Invoke();
         }
 
         /// <summary>The footer shows the result of the last Apply ("N valor(es) gravado(s)"): typing does not rewrite it.</summary>
@@ -918,9 +1045,10 @@ namespace BIMinFormation.Revit.UI
         /// </summary>
         private void UpdateCounts()
         {
-            int pending = _view.Items.Count(IsPending);
+            int pending = _view.Items.Count(IsPending) + _view.EntityFailures.Count;
             _pendingLink.Visible = pending > 0 && !ShowPending;
-            string text = (pending > 0 ? pending + Tr.T(" exigência(s) sem atender. ") : "") + _writesTo + " " + Tr.T("O modelo não é salvo.");
+            string text = (_stash.Count > 0 ? _stash.Count + Tr.T(" outro(s) item(ns) com valores não aplicados: Aplicar grava todos. ") : "")
+                          + (pending > 0 ? pending + Tr.T(" exigência(s) sem atender. ") : "") + _writesTo + " " + Tr.T("O modelo não é salvo.");
             if (_footerBeforeWaiting != null)
             {
                 if (!_footerApplied) _footerBeforeWaiting = text; // shown when the wait ends
@@ -1802,6 +1930,29 @@ namespace BIMinFormation.Revit.UI
                 var fields = FieldService.Apply(_document, _context, view, typed, _parametersFile, stats);
                 written += fields.Written;
                 failures.AddRange(fields.Failures);
+
+                // the other items typed and not applied (plan I.30 F1): each one read again and written in the same undo step
+                int others = _stash.Count;
+                foreach (var kept in _stash.Values.ToList())
+                {
+                    try
+                    {
+                        var other = kept.Read() ?? throw new InvalidOperationException(Tr.T("o item não existe mais"));
+                        if (Replan != null) other = Replan(other, kept.ByKey) ?? other;
+                        var values = other.Items.ToDictionary(i => i, i => i.ReadOnly == null && kept.ByKey.TryGetValue(i.Key, out string? text) ? text : i.Initial);
+                        var result = FieldService.Apply(_document, _context, other, values, _parametersFile, stats);
+                        written += result.Written;
+                        failures.AddRange(result.Failures.Select(f => DefaultTitle(other) + ": " + f));
+                    }
+                    catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.InvalidObjectException || ex is InvalidOperationException)
+                    {
+                        // the element was deleted while its values waited
+                        failures.Add(DefaultTitle(kept.View) + ": " + ex.Message);
+                    }
+                }
+
+                _stash.Clear();
+                if (others > 0) StashChanged?.Invoke();
                 if (written > 0) group.Assimilate();
                 else group.RollBack();
                 Log.Info(_view.Entity + ": " + written + " written, " + failures.Count + " failures");
@@ -1813,6 +1964,7 @@ namespace BIMinFormation.Revit.UI
                 if (written > 0)
                 {
                     if (failures.Count > 0) _keepAfterApply = TypedByKey();
+                    _noStash = true;
                     try
                     {
                         if (Applied != null) Applied(this, EventArgs.Empty);
@@ -1821,6 +1973,7 @@ namespace BIMinFormation.Revit.UI
                     finally
                     {
                         _keepAfterApply = null;
+                        _noStash = false;
                     }
                 }
 

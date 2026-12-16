@@ -48,6 +48,12 @@ namespace BIMinFormation.Revit.UI
             _panel.Runner = Run;
             _panel.ContextChanged = LinksSaved;
             _panel.Applied += (s, e) => LoadTree();
+            // how to read the item shown again later, for its values typed and not applied (plan I.30 F1)
+            _panel.ItemReader = () =>
+            {
+                var node = _current;
+                return () => node == null || !node.Element.IsValidObject ? null : SpatialService.View(_document, _context, node);
+            };
             _storey.Text = Tr.T("Pavimento de construção (sai como IfcBuildingStorey)");
             _storey.CheckedChanged += (s, e) => { if (!_loading) Run(Tr.T("pavimento de construção"), ToggleStorey); };
 
@@ -76,8 +82,8 @@ namespace BIMinFormation.Revit.UI
 
             _tree.BeforeSelect += (s, e) =>
             {
-                if (!_loading && _panel.HasChanges && Shown
-                    && MessageBox.Show(this, Tr.T("Há valores digitados e não aplicados neste item. Trocar de item e descartá-los?"), Caption,
+                if (!_loading && _panel.MustAskToLeave && Shown
+                    && MessageBox.Show(this, Tr.T("Há um vínculo ou uma classificação escolhidos e não aplicados neste item. Trocar de item e descartá-los?"), Caption,
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 {
                     e.Cancel = true;
@@ -306,10 +312,10 @@ namespace BIMinFormation.Revit.UI
             var node = Nodes(_tree.Nodes).FirstOrDefault(n => n.Tag is SpatialNode { Kind: SpatialKind.Storey or SpatialKind.Level or SpatialKind.Space } s
                                                               && s.Element.IsValidObject && ids.Contains(s.Element.Id.IdValue()));
             if (node == null || node == _tree.SelectedNode) return;
-            if (_panel.HasChanges)
+            if (_panel.MustAskToLeave)
             {
                 // no question inside the Revit event; the user decides here
-                _panel.ShowNotice(Tr.T("A seleção do Revit mudou. Aplique ou descarte o digitado para acompanhar."), Tr.T("Acompanhar"),
+                _panel.ShowNotice(Tr.T("A seleção do Revit mudou. Aplique ou descarte o vínculo ou a classificação escolhidos para acompanhar."), Tr.T("Acompanhar"),
                     () => Choose(node, ask: true));
                 return;
             }

@@ -73,6 +73,16 @@ namespace BIMinFormation.Revit.UI
         /// </summary>
         private long? _typeShown;
 
+        /// <summary>
+        /// Two or more types chosen together (Ctrl+click or Shift+click on the type nodes while a type is shown; user feedback
+        /// of 16/12/2026, plan I.30 F3): the panel shows the fields they share and Apply writes in each type. <see
+        /// cref="_typeShown"/> is the first one. Empty = one type or none.
+        /// </summary>
+        private readonly List<long> _types = new List<long>();
+
+        /// <summary>Elements and types with values typed and not applied, besides the item shown (<see cref="FieldsPanel.StashedIds"/>).</summary>
+        private HashSet<long> _stashed = new HashSet<long>();
+
         /// <summary>Revit type id → requirements not met of its type object (<see cref="Pendencies.OfTypes"/>).</summary>
         private Dictionary<long, int> _typePending = new Dictionary<long, int>();
 
@@ -136,13 +146,29 @@ namespace BIMinFormation.Revit.UI
 
             _panel = new FieldsPanel(document, context, parametersFile,
                 view => _many != null ? FieldService.Merge(_many.Select(i => ElementService.View(_document, _context, i.Element)).ToList())
+                    : _types.Count >= 2 ? TypesView(_types) ?? view
                     : _typeShown != null && _document.GetElement(_typeShown.Value.ToElementId()) is ElementType shownType
                         ? ElementService.TypeView(_document, _context, shownType) ?? view
                     : _current == null ? view : ElementService.View(_document, _context, _current.Element),
                 Tr.T("Grava nos parâmetros do elemento ou do tipo que o exportador lê."), ColorButton(DataTab.Elements), CloseButton());
 
             _panel.Runner = Run;
+            // how to read the item shown again later, for its values typed and not applied (plan I.30 F1)
+            _panel.ItemReader = () =>
+            {
+                var many = _many?.ToList();
+                long? type = _typeShown;
+                var types = _types.ToList();
+                var current = _current;
+                return () => many != null ? FieldService.Merge(many.Select(i => ElementService.View(_document, _context, i.Element)).ToList())
+                    : types.Count >= 2 ? TypesView(types)
+                    : type != null ? (_document.GetElement(type.Value.ToElementId()) is ElementType shown ? ElementService.TypeView(_document, _context, shown) : null)
+                    : current != null ? ElementService.View(_document, _context, current.Element)
+                    : null;
+            };
             _panel.ContextChanged = LinksSaved;
+            _panel.EntityHint = _ => Tr.T("Escolha em Entidade e Tipo predefinido, acima.");
+            _panel.Filled += MarkEntityRequirements;
             // the grid resized (maximize/restore) with a cell's list open can leave a box drawn twice beside it too
             // (plan, I.18 lot X3, R5-07)
             _panel.GridResized += () => _classification.Invalidate(true);
@@ -174,6 +200,12 @@ namespace BIMinFormation.Revit.UI
             _onlyPending.Text = Tr.T("Só os pendentes");
             _onlyPending.CheckedChanged += (s, e) => { if (!_quiet) LoadTree(); };
             _panel.Applied += (s, e) => Reload(ShownIds().ToList());
+            // the items with values typed and not applied, in the color of "alterado" (plan I.30 F1)
+            _panel.StashChanged += () =>
+            {
+                _stashed = _panel.StashedIds;
+                _tree.Invalidate();
+            };
             _panel.OwnerChanges = ClassificationChanged;
             _panel.OwnerApply = ApplyClassification;
             // the entity and predefined type on screen are the base of the plan, as the identity typed (plan, I.11 F8)
@@ -281,6 +313,29 @@ namespace BIMinFormation.Revit.UI
         }
 
         /// <summary>
+        /// The list cut to these elements, all chosen (Pre-validation "Abrir em Dados", plan I.30 F2a: every element that fails
+        /// the specification, not only the one chosen there). Inside the queue.
+        /// </summary>
+        internal void CutTo(ICollection<ElementId> ids)
+        {
+            if (IsDisposed) return;
+            _quiet = true;
+            try
+            {
+                _onlySelection.Checked = true;
+            }
+            finally
+            {
+                _quiet = false;
+            }
+
+            _selection = _revitSelection = ElementService.ListSelection(_document, ids);
+            SelectionText();
+            ReloadNow();
+            FollowRevit(new HashSet<long>(_selection.Select(i => i.IdValue())));
+        }
+
+        /// <summary>
         /// The list cut to the selection follows the Revit selection (plan, I.24; inside the queue, called by the window
         /// before it chooses). Only with "Só os selecionados no Revit" checked; groups expanded; only what the list shows
         /// (a room, a level, a dimension leave it empty). The read is light: the pendencies of the model stay as read, and
@@ -299,10 +354,10 @@ namespace BIMinFormation.Revit.UI
                 return false;
             }
 
-            if (_panel.HasChanges)
+            if (_panel.MustAskToLeave)
             {
                 SelectionText();
-                _panel.ShowNotice(Tr.T("A seleção do Revit mudou (") + now.Count + Tr.T("). Aplique ou descarte o digitado para acompanhar."),
+                _panel.ShowNotice(Tr.T("A seleção do Revit mudou (") + now.Count + Tr.T("). Aplique ou descarte o vínculo ou a classificação escolhidos para acompanhar."),
                     Tr.T("Acompanhar"), () =>
                     {
                         if (CanLeave()) Run(Tr.T("seguir a seleção do Revit"), () => { Cut(listed); FollowRevit(now); });
@@ -323,7 +378,9 @@ namespace BIMinFormation.Revit.UI
             _items = listed.Count == 0 ? new List<ElementItem>() : ElementService.List(_document, _context, _selection);
             var kept = new HashSet<long>(_items.Select(Id));
             _chosen.IntersectWith(kept);
-            if (_typeShown != null && !_items.Any(i => i.TypeId == _typeShown.Value)) _typeShown = null;
+            _types.RemoveAll(t => !_items.Any(i => i.TypeId == t));
+            if (_types.Count < 2) _types.Clear();
+            if (_typeShown != null && !_items.Any(i => i.TypeId == _typeShown.Value)) _typeShown = _types.Count > 0 ? _types[0] : null;
             _panel.ShowNotice(null);
             LoadTree(); // shows what stays chosen, or nothing
             UpdateTotal();
@@ -417,6 +474,7 @@ namespace BIMinFormation.Revit.UI
 
         /// <summary>The elements shown in the panel now.</summary>
         private IEnumerable<long> ShownIds() => _many != null ? _many.Select(Id) : _current != null ? new[] { Id(_current) }
+            : _types.Count > 0 ? _items.Where(i => _types.Contains(i.TypeId)).Select(Id)
             : _typeShown != null ? _items.Where(i => i.TypeId == _typeShown.Value).Select(Id) : Array.Empty<long>();
 
         /// <summary>Requirements not met of the type object of the item's Revit type; <c>null</c> = nothing required of it.</summary>
@@ -512,11 +570,12 @@ namespace BIMinFormation.Revit.UI
                 _fromIdentity = false; // chosen by hand: no longer what the identity wrote
                 _panel.RequestReplan();
             };
-            var entityLabel = RowLabel(Tr.T("Entidade"));
+            var entityLabel = _entityLabel = RowLabel(Tr.T("Entidade"));
             _tips.SetToolTip(entityLabel, UiKit.Wrap(Tr.T("O que o elemento é no IFC (IfcExportAs).")));
             _classification.Controls.Add(entityLabel, 0, 0);
             _classification.Controls.Add(Boxed(_entity), 1, 0);
-            _classification.Controls.Add(RowLabel(Tr.T("Tipo predefinido")), 2, 0);
+            _predefinedLabel = RowLabel(Tr.T("Tipo predefinido"));
+            _classification.Controls.Add(_predefinedLabel, 2, 0);
             _classification.Controls.Add(Boxed(_predefined), 3, 0);
 
             // Limpar classificação and Desagrupar in one menu (Desagrupar only when an element shown is in a group)
@@ -555,6 +614,26 @@ namespace BIMinFormation.Revit.UI
             _classified.ForeColor = UiKit.Muted;
             _classification.Controls.Add(_classified, 0, row);
             _classification.SetColumnSpan(_classified, 5);
+        }
+
+        private Label? _entityLabel, _predefinedLabel;
+
+        /// <summary>
+        /// An entity requirement not met by what the boxes show (plan I.30 B3): the label of the box in red, with the
+        /// requirement in its tooltip; the panel below says it too and counts it as pending.
+        /// </summary>
+        private void MarkEntityRequirements()
+        {
+            if (_entityLabel == null || _predefinedLabel == null) return;
+            var failures = _panel.View.EntityFailures;
+            bool entity = failures.Count > 0 && _panel.View.EntityMismatch;
+            bool predefined = failures.Count > 0 && !entity;
+            string tip = failures.Count > 0 ? UiKit.Wrap(string.Join("\n", _panel.View.EntityDetails)) ?? "" : "";
+            _entityLabel.ForeColor = entity ? UiKit.Pending : UiKit.Theme.Text;
+            _predefinedLabel.ForeColor = predefined ? UiKit.Pending : UiKit.Theme.Text;
+            _tips.SetToolTip(_predefinedLabel, predefined ? tip : "");
+            _tips.SetToolTip(_predefined, predefined ? tip : "");
+            _tips.SetToolTip(_entityLabel, entity ? tip : UiKit.Wrap(Tr.T("O que o elemento é no IFC (IfcExportAs).")));
         }
 
         private static Label RowLabel(string text) => new Label { Text = text, AutoSize = true, Margin = UiKit.Px(0, 6, 8, 2) };
@@ -715,9 +794,14 @@ namespace BIMinFormation.Revit.UI
             return ids.GetRange(Math.Min(a, b), Math.Abs(a - b) + 1);
         }
 
-        /// <summary>Values typed and not applied: asks before leaving them.</summary>
-        private bool CanLeave() => !_panel.HasChanges || !Shown
-            || MessageBox.Show(this, Tr.T("Há valores digitados e não aplicados neste item. Trocar de item e descartá-los?"), Caption,
+        private static string StashedTip => Tr.T("Valores digitados e não aplicados: Aplicar grava todos.");
+
+        /// <summary>
+        /// A link or a classification chosen and not applied: asks before leaving them. Typed values do not ask, they wait for
+        /// Apply (plan I.30 F1).
+        /// </summary>
+        private bool CanLeave() => !_panel.MustAskToLeave || !Shown
+            || MessageBox.Show(this, Tr.T("Há um vínculo ou uma classificação escolhidos e não aplicados neste item. Trocar de item e descartá-los?"), Caption,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
 
         private void TreeMouseDown(MouseEventArgs e)
@@ -745,6 +829,27 @@ namespace BIMinFormation.Revit.UI
                     _dragging = true;
                 }
             }
+            else if ((control || shift) && hit.Node.Tag is TypeTag clicked && _typeShown != null)
+            {
+                // a type shown: Ctrl+click on another type adds it (or takes it out), Shift+click takes the types between
+                // (plan I.30 F3); with elements chosen, Ctrl+click on a type keeps adding its elements (below)
+                if (!CanLeave()) return;
+                var shown = _types.Count > 0 ? _types.ToList() : new List<long> { _typeShown.Value };
+                List<long> next;
+                if (control)
+                {
+                    next = shown.ToList();
+                    if (!next.Remove(clicked.TypeId)) next.Add(clicked.TypeId);
+                }
+                else
+                {
+                    var visible = AllNodes(_tree.Nodes).Where(Showing).Select(n => n.Tag).OfType<TypeTag>().Select(t => t.TypeId).Distinct().ToList();
+                    int a = visible.IndexOf(_typeShown.Value), b = visible.IndexOf(clicked.TypeId);
+                    next = a < 0 || b < 0 ? new List<long> { clicked.TypeId } : visible.GetRange(Math.Min(a, b), Math.Abs(a - b) + 1);
+                }
+
+                ShowTypes(next);
+            }
             else if (control)
             {
                 // Ctrl+click on an entity or a type: all its elements in or out (plan, I.11 F5)
@@ -771,12 +876,19 @@ namespace BIMinFormation.Revit.UI
                     if (!CanLeave()) return; // values typed and not applied: asks, as when changing the element
                     ShowType(typeTag.TypeId);
                 }
+                else if (hit.Node.Tag is TypeTag && _types.Count > 0)
+                {
+                    // a plain click on one of the types chosen together: that type alone
+                    if (!CanLeave()) return;
+                    ShowType(((TypeTag)hit.Node.Tag).TypeId);
+                }
                 else if (!(hit.Node.Tag is TypeTag) && _typeShown != null)
                 {
                     // a click on the entity or "(no type)" node while a type's fields were shown: the panel follows the
                     // selection again, not the type left behind (plan, I.18 lot X3, R5-04)
                     if (!CanLeave()) return;
                     _typeShown = null;
+                    _types.Clear();
                     _tree.Invalidate();
                     _panel.ShowNotice(null);
                     ShowChosen();
@@ -798,15 +910,58 @@ namespace BIMinFormation.Revit.UI
         {
             _chosen.Clear();
             _anchor = null;
+            _types.Clear();
             _typeShown = typeId;
             _tree.Invalidate();
             _panel.ShowNotice(null);
             Run(Tr.T("mostrar o tipo"), () => ShowTypeNow(typeId, false));
         }
 
+        /// <summary>Several types (plan I.30 F3): one alone is <see cref="ShowType"/>, none goes back to the elements chosen.</summary>
+        private void ShowTypes(List<long> typeIds)
+        {
+            if (typeIds.Count == 1)
+            {
+                ShowType(typeIds[0]);
+                return;
+            }
+
+            _chosen.Clear();
+            _anchor = null;
+            _types.Clear();
+            if (typeIds.Count == 0)
+            {
+                _typeShown = null;
+                _tree.Invalidate();
+                ShowChosen();
+                return;
+            }
+
+            _types.AddRange(typeIds);
+            _typeShown = typeIds.Contains(_typeShown ?? -1) ? _typeShown : typeIds[0];
+            _tree.Invalidate();
+            _panel.ShowNotice(null);
+            long first = _typeShown!.Value;
+            Run(Tr.T("mostrar os tipos"), () => ShowTypeNow(first, false));
+        }
+
+        /// <summary>The fields the types share (each read as its IFC type object); <c>null</c> when none has one.</summary>
+        private FieldView? TypesView(IEnumerable<long> typeIds)
+        {
+            var views = typeIds.Select(t => _document.GetElement(t.ToElementId()) as ElementType).Where(t => t != null)
+                .Select(t => ElementService.TypeView(_document, _context, t!)).Where(v => v != null).Select(v => v!).ToList();
+            return views.Count == 0 ? null : views.Count == 1 ? views[0] : FieldService.Merge(views);
+        }
+
         private void ShowTypeNow(long typeId, bool keep)
         {
             if (_typeShown != typeId) return; // another node was chosen while this one waited
+            if (_types.Count >= 2)
+            {
+                ShowTypesNow(keep);
+                return;
+            }
+
             var type = _document.GetElement(typeId.ToElementId()) as ElementType;
             var view = type == null ? null : ElementService.TypeView(_document, _context, type);
             _many = null;
@@ -827,9 +982,40 @@ namespace BIMinFormation.Revit.UI
                 return;
             }
 
-            int count = _items.Count(i => i.TypeId == typeId);
+            ShowTypeView(view, _items.Count(i => i.TypeId == typeId), keep);
+        }
+
+        private void ShowTypesNow(bool keep)
+        {
+            var view = TypesView(_types);
+            _many = null;
+            _current = null;
+            _row = null;
+            _classification.Visible = false;
+            _loading = true;
+            Select(_entity, null);
+            _predefined.Items.Clear();
+            foreach (var code in _codes) code.Value.Text = "";
+            _classified.Text = "";
+            _loading = false;
+            if (view == null)
+            {
+                _typeShown = null;
+                _types.Clear();
+                _panel.Show(new FieldView { Entity = "IfcElement" }, Tr.T("Estes tipos não saem como objeto de tipo no IFC."));
+                return;
+            }
+
+            ShowTypeView(view, _items.Count(i => _types.Contains(i.TypeId)), keep,
+                _types.Count + Tr.T(" tipos: os campos que eles têm em comum."));
+        }
+
+        private void ShowTypeView(FieldView view, int count, bool keep, string? lead = null)
+        {
             // singular when the type has one element (plan, I.18 lot X3, R5-08 item 2)
-            string notice = count == 1 ? Tr.T("No tipo: vale para o 1 elemento do tipo.") : Tr.T("No tipo: vale para os ") + count + Tr.T(" elementos do tipo.");
+            string notice = _types.Count >= 2
+                ? lead + " " + Tr.T("Vale para os ") + count + Tr.T(" elementos desses tipos.")
+                : count == 1 ? Tr.T("No tipo: vale para o 1 elemento do tipo.") : Tr.T("No tipo: vale para os ") + count + Tr.T(" elementos do tipo.");
             _panel.Show(view, notice, keep);
         }
 
@@ -839,7 +1025,7 @@ namespace BIMinFormation.Revit.UI
             var next = new HashSet<long>(ids);
             if (next.SetEquals(_chosen)) return;
             if (ask && !CanLeave()) return;
-            if (!ask && _panel.HasChanges) return; // dragging does not throw away what was typed
+            if (!ask && _panel.MustAskToLeave) return; // dragging does not throw away a link or a classification chosen
             _chosen.Clear();
             _chosen.UnionWith(next);
             _anchor = anchor;
@@ -853,9 +1039,21 @@ namespace BIMinFormation.Revit.UI
         private void DrawNode(object? sender, DrawTreeNodeEventArgs e)
         {
             if (e.Node == null) return;
+            long? id = e.Node.Tag is ElementItem element ? Id(element) : e.Node.Tag is TypeTag type ? type.TypeId : null;
+            var color = id != null && _stashed.Contains(id.Value) ? StatusStyle.Changed : System.Drawing.Color.Empty;
+            if (e.Node.ForeColor != color) e.Node.ForeColor = color;
+            if (id != null && _stashed.Contains(id.Value) && !e.Node.ToolTipText.EndsWith(StashedTip, StringComparison.Ordinal))
+            {
+                e.Node.ToolTipText += (e.Node.ToolTipText.Length > 0 ? "\n" : "") + StashedTip;
+            }
+            else if ((id == null || !_stashed.Contains(id.Value)) && e.Node.ToolTipText.EndsWith(StashedTip, StringComparison.Ordinal))
+            {
+                e.Node.ToolTipText = e.Node.ToolTipText.Substring(0, e.Node.ToolTipText.Length - StashedTip.Length).TrimEnd('\n');
+            }
+
             // the node of the type whose type object is shown is drawn as chosen (plan, I.17 lot T3, item 1)
             StatusStyle.DrawNode(_tree, e, e.Node.Tag is ElementItem item && _chosen.Contains(Id(item))
-                                           || e.Node.Tag is TypeTag typeTag && _typeShown == typeTag.TypeId);
+                                           || e.Node.Tag is TypeTag typeTag && (_typeShown == typeTag.TypeId || _types.Contains(typeTag.TypeId)));
         }
 
         /// <summary>
@@ -884,6 +1082,7 @@ namespace BIMinFormation.Revit.UI
         private void ShowMany(List<ElementItem> items)
         {
             _typeShown = null;
+            _types.Clear();
             // the same elements read again (the model changed): what was typed stays, the classification too when changed
             bool keep = _keepTyped && _many != null && new HashSet<long>(_many.Select(Id)).SetEquals(items.Select(Id));
             bool keepBox = keep && ClassificationChanged();
@@ -925,6 +1124,7 @@ namespace BIMinFormation.Revit.UI
         private void ShowItem(ElementItem? item)
         {
             _typeShown = null;
+            _types.Clear();
             bool keep = _keepTyped && item != null && _current != null && _many == null && Id(_current) == Id(item);
             bool keepBox = keep && ClassificationChanged();
             _many = null;
@@ -1346,9 +1546,9 @@ namespace BIMinFormation.Revit.UI
             }
 
             if (new HashSet<long>(inList).SetEquals(_chosen)) return;
-            if (_panel.HasChanges)
+            if (_panel.MustAskToLeave)
             {
-                _panel.ShowNotice(Tr.T("A seleção do Revit mudou (") + inList.Count + Tr.T("). Aplique ou descarte o digitado para acompanhar."),
+                _panel.ShowNotice(Tr.T("A seleção do Revit mudou (") + inList.Count + Tr.T("). Aplique ou descarte o vínculo ou a classificação escolhidos para acompanhar."),
                     Tr.T("Acompanhar"), () => { if (CanLeave()) ChooseFromRevit(inList); });
                 return;
             }

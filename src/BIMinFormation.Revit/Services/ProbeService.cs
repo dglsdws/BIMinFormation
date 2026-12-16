@@ -129,12 +129,15 @@ namespace BIMinFormation.Revit.Services
         }
 
         private static Document? _document;
-        private static Dictionary<string, Dictionary<string, string>>? _quantities;
+        private static Dictionary<string, (string? Entity, Dictionary<string, string> Values)>? _quantities;
 
-        /// <summary>The quantities of the last check (by GlobalId, then <c>Set/Property</c>), for Fill In Parameters.</summary>
+        /// <summary>
+        /// The quantities of the last check (by GlobalId, then <c>Set/Property</c>), for Fill In Parameters, with the entity
+        /// each element had in that IFC.
+        /// </summary>
         private static void Remember(Document document, ModelState ifc)
         {
-            var quantities = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            var quantities = new Dictionary<string, (string?, Dictionary<string, string>)>(StringComparer.Ordinal);
             var catalog = IfcSchemaCatalog.For(ifc.Schema);
             foreach (var element in ifc.Elements)
             {
@@ -152,7 +155,7 @@ namespace BIMinFormation.Revit.Services
                     }
                 }
 
-                quantities[element.GlobalId] = values;
+                quantities[element.GlobalId] = (element.Entity, values);
             }
 
             _document = document;
@@ -163,13 +166,27 @@ namespace BIMinFormation.Revit.Services
         /// Value of the quantity the exporter wrote for the element in the last IFC check of this document (<c>null</c>
         /// when it did not), and whether the element came out in that IFC at all.
         /// </summary>
-        public static string? Quantity(Document document, string? globalId, string set, string property, out bool exported)
+        /// <remarks>
+        /// <paramref name="entity"/>: the entity the element has now. An element that came out as another entity (a floor
+        /// changed from IfcSlab to IfcCovering after the check, user report of 16/12/2026) says nothing about the quantities
+        /// of the new one: treated as not in the check.
+        /// </remarks>
+        public static string? Quantity(Document document, string? globalId, string set, string property, out bool exported, string? entity = null)
         {
             exported = false;
             if (globalId == null || _quantities == null || _document == null || !_document.IsValidObject || !_document.Equals(document)) return null;
-            if (!_quantities.TryGetValue(globalId, out var values)) return null;
+            if (!_quantities.TryGetValue(globalId, out var known)) return null;
+            if (entity != null && known.Entity != null && !SameEntity(known.Entity, entity)) return null;
             exported = true;
-            return values.TryGetValue(set + "/" + property, out var value) ? value : null;
+            return known.Values.TryGetValue(set + "/" + property, out var value) ? value : null;
+        }
+
+        /// <summary>The same entity, the IFC2x3 <c>…StandardCase</c> as its base entity, without case.</summary>
+        internal static bool SameEntity(string exported, string current)
+        {
+            static string Base(string name) =>
+                name.EndsWith("StandardCase", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - "StandardCase".Length) : name;
+            return string.Equals(Base(exported), Base(current), StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

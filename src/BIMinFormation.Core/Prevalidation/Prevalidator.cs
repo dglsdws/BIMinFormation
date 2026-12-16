@@ -300,7 +300,7 @@ namespace BIMinFormation.Core.Prevalidation
                 {
                     return new RequirementCheck(facet, CheckStatus.Fail, label, Describe(failure) + "; "
                         + (ValueOrigins.AcceptsQuantityValues(exporter)
-                            ? Tr.T("o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe nos Elementos")
+                            ? NotCalculatedText(facet, schema) + Tr.T(": vincule ou informe em Dados")
                             : ValueOrigins.NoQuantityValues(exporter)));
                 }
 
@@ -370,6 +370,11 @@ namespace BIMinFormation.Core.Prevalidation
             return new RequirementCheck(facet, CheckStatus.Fail, label, text);
         }
 
+        private static string NotCalculatedText(Facet facet, IfcSchemaCatalog schema) =>
+            facet is PropertyFacet { PropertySet: SimpleValue set, BaseName: SimpleValue name } property
+                ? ValueOrigins.NotCalculatedReason(set.Text, name.Text, schema.PropertySet(set.Text)?.Property(name.Text)?.DataType ?? property.DataType) ?? ""
+                : "";
+
         public static string Label(Facet facet)
         {
             switch (facet)
@@ -390,6 +395,10 @@ namespace BIMinFormation.Core.Prevalidation
                     return facet.Kind.ToString();
             }
         }
+
+        /// <summary>What an entity requirement asks, as a sentence: "IFCWALL, tipo predefinido SOLIDWALL / STANDARD".</summary>
+        public static string Asked(EntityFacet facet) =>
+            Text(facet.Name) + (facet.PredefinedType != null ? Tr.T(", tipo predefinido ") + Text(facet.PredefinedType) : "");
 
         private static string Text(IdsValue? value) => value switch
         {

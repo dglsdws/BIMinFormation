@@ -194,6 +194,19 @@ namespace BIMinFormation.Revit.Services
 
         public string? IdentityPredefined { get; set; }
 
+        /// <summary>Entity requirements not met (<see cref="FillElementRow.EntityFailures"/>): pending, outside the fields.</summary>
+        public IReadOnlyList<string> EntityFailures => Members != null
+            ? Members.SelectMany(m => m.EntityFailures).Distinct().ToList()
+            : Row?.EntityFailures ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+        /// <summary>What each of <see cref="EntityFailures"/> asks (for a tooltip).</summary>
+        public IReadOnlyList<string> EntityDetails => Members != null
+            ? Members.SelectMany(m => m.EntityDetails).Distinct().ToList()
+            : Row?.EntityDetails ?? (IReadOnlyList<string>)Array.Empty<string>();
+
+        /// <summary>One of <see cref="EntityFailures"/> is the entity itself, not only the predefined type.</summary>
+        public bool EntityMismatch => Members != null ? Members.Any(m => m.EntityMismatch) : Row?.EntityMismatch == true;
+
         /// <summary>Notes of the plan (requirements the window cannot write, e.g. material or partOf).</summary>
         public IReadOnlyList<string> Notes => Members != null
             ? Members.SelectMany(m => m.Notes).Distinct().ToList()
@@ -285,7 +298,8 @@ namespace BIMinFormation.Revit.Services
                         item.Value = path != null && field.Source == FieldSource.Override
                             ? ModelReader.ValueOf(target, path, Attribute) ?? ""
                             : existing == null ? "" : Text(existing);
-                        if (field.Source == FieldSource.ExporterQuantity && item.Value.Length == 0)
+                        if (field.Source == FieldSource.ExporterQuantity && item.Value.Length == 0
+                            && ValueOrigins.NotCalculatedReason(field.PropertySet ?? "", field.Property ?? "", field.DataType) == null)
                         {
                             item.Locked = Tr.T("O exportador calcula esta quantidade a partir da geometria do modelo.") + "\n"
                                           + Tr.T("Um valor informado aqui substitui o que o exportador escreve no IFC.");
@@ -361,12 +375,12 @@ namespace BIMinFormation.Revit.Services
                     case FieldSource.ExporterQuantity:
                         // the exporter calculates the base quantities (Export base quantities), not the weights; without a
                         // parameter a value typed cannot get to the IFC (report of 10/12/2026: "não calcula" on every quantity)
-                        bool weight = string.Equals(field.DataType, "IfcMassMeasure", StringComparison.OrdinalIgnoreCase);
-                        item.Source = weight ? Tr.T("não calculada pelo exportador") : Tr.T("calculada pelo exportador");
+                        string? notCalculated = ValueOrigins.NotCalculatedReason(field.PropertySet ?? "", field.Property ?? "", field.DataType);
+                        item.Source = notCalculated != null ? Tr.T("não calculada pelo exportador") : Tr.T("calculada pelo exportador");
                         item.Note = item.Source;
-                        item.ReadOnly = weight
+                        item.ReadOnly = notCalculated != null
                             ? ValueOrigins.AcceptsQuantityValues(context.Exporter)
-                                ? Tr.T("o exportador do Revit não calcula pesos e não há parâmetro instalado para esta quantidade")
+                                ? notCalculated + Tr.T(" e não há parâmetro instalado para esta quantidade")
                                 : ValueOrigins.NoQuantityValues(context.Exporter)
                             : Tr.T("calculada pelo exportador com 'Exportar quantidades base'")
                               + (ValueOrigins.AcceptsQuantityValues(context.Exporter) ? "" : Tr.T("; um valor informado só sai exportando do Revit 2027"));
@@ -434,9 +448,15 @@ namespace BIMinFormation.Revit.Services
                     cell.Unlocked = unlocked;
                     // never a pending line: what the exporter writes does not meet the .ids, so the value has to be typed (user
                     // report of 09/12/2026: Name pending and locked)
-                    if (empty && writableUnlocked
-                              && (cell.CalculatedBy != null || cell.ExporterWrites != null || cell.Origin.Origin == ValueOrigin.ExporterQuantity)
-                              && cell.Evaluate().Status is not (CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited))
+                    var cellStatus = cell.Evaluate().Status;
+                    if (cellStatus is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited)
+                    {
+                        // the lock of the schema pass ("the exporter calculates…") does not hold here: the value has to be typed
+                        // (user report of 16/12/2026: Qto_CoveringBaseQuantities.Width pending and locked)
+                        item.Locked = null;
+                    }
+                    else if (empty && writableUnlocked
+                              && (cell.CalculatedBy != null || cell.ExporterWrites != null || cell.Origin.Origin == ValueOrigin.ExporterQuantity))
                     {
                         item.Locked = (cell.CalculatedBy
                                        ?? (cell.ExporterWrites != null ? Tr.T("o exportador escreve: ") + cell.ExporterWrites

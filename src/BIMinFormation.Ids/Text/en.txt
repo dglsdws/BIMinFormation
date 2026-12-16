@@ -212,7 +212,9 @@ tipo predefinido	predefined type
  ou 	 or 
 (restrição)	(restriction)
 (sem nome)	(no name)
+, tipo predefinido 	, predefined type 
 : medida positiva, o exportador não escreve zero	: positive measure, the exporter does not write zero
+: vincule ou informe em Dados	: link or enter it in Data
 ; confira o valor no IFC	; check the value in the IFC
 a ficha proíbe e o elemento tem	the specification prohibits it and the element has it
 atributo 	attribute 
@@ -231,7 +233,6 @@ material fora do pedido	material outside what is required
 não sai deste Revit: medido que o exportador do Revit 	not exported by this Revit: measured that the exporter of Revit 
 não sai deste Revit: o elemento está dentro de um ambiente, 	does not come out of this Revit: the element is inside a room, 
 não sai deste Revit: o exportador do Revit 	not exported by this Revit: the exporter of Revit 
-o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe nos Elementos	the Revit exporter does not calculate weights: link it (e.g. calculated weight) or enter it in Elements
 o exportador grava este atributo, mas o plugin ainda não mapeou de onde: confira no IFC	the exporter writes this attribute, but the plugin has not mapped where from yet: check it in the IFC
 o exportador não escreve como o .ids pede: 	the exporter does not write it as the .ids requires: 
 o exportador pode preencher (	the exporter may fill it in (
@@ -265,6 +266,7 @@ vazio no modelo; o exportador pode calcular	empty in the model; the exporter may
  não está entre os declarados nos .ids.	 is not among those declared in the .ids files.
  vale para 	 is accepted by 
 ) não exporta 	) does not export 
+, linha 	, line 
 . O plugin ajuda a preencher e a pré-validar, mas o IFC 	. The plugin helps to fill in and pre-validate, but the 
 : escolha em Configurações qual exportar.	: choose in Settings which one to export.
 ; automático: 	; automatic: 
@@ -280,6 +282,7 @@ Sem .ids: todos os campos do IFC, nada exigido. 	No .ids: every IFC field, nothi
 Versões IFC misturadas nos arquivos: 	Mixed IFC versions in the files: 
 entregável precisa de uma versão do Revit que exporte esse esquema.	deliverable IFC requires a Revit version that exports this schema.
 m: 	: 
+…e mais 	…and 
 
 # src/BIMinFormation.Core/Profile/ProjectProfile.cs
 Perfil gravado por uma versão mais nova do plugin (	Profile saved by a newer version of the plugin (
@@ -315,6 +318,7 @@ velocidade de HVAC	HVAC velocity
 , ou pelo parâmetro 	, or through the parameter 
 , também pedidos) e deixa de fora o peso dado no parâmetro: este peso não sai no IFC	, also asked) and leaves out the weight given in the parameter: this weight does not reach the IFC
 : o exportador só calcula as quantidades do conjunto padrão	: the exporter only calculates the quantities of the standard set
+: vincule ou informe	: link or enter it
 atributo sem nome definido: conferir pelo texto de instructions	attribute without a defined name: check against the instructions text
 calculada com 'Exportar quantidades base'	calculated with 'Export base quantities'
 calculada com 'Exportar quantidades base' (BaseQuantities do IFC2X3)	calculated with 'Export base quantities' (IFC2X3 BaseQuantities)
@@ -326,7 +330,7 @@ classificação dos Elementos (IFC_EXPORT_ELEMENT_AS e tipo predefinido)	classif
 classificação dos Elementos (tipo predefinido)	classification of Elements (predefined type)
 material do elemento no Revit	element material in Revit
 nome de conjunto ou propriedade por restrição: conferir à mão	property set or property name given by a restriction: check by hand
-o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe	the Revit exporter does not calculate weights: link it (e.g. calculated weight) or enter it
+o exportador do Revit não calcula pesos	the Revit exporter does not calculate weights
 o exportador do Revit não grava 	the Revit exporter does not write 
 parâmetro 	parameter 
 parâmetro ClassificationCode ([Sistema]Código:Descrição)	ClassificationCode parameter ([System]Code:Description)
@@ -635,6 +639,7 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
  das Informações do projeto, que vence o parâmetro 	 of Project Information, which wins over the parameter 
  do Revit, que o exportador lê	 of Revit, which the exporter reads
  do terreno. Para mudar, altere ou esvazie 	 of the site. To change it, edit or empty 
+ e não há parâmetro instalado para esta quantidade	 and no parameter is installed for this quantity
  em Gerenciar → Informações do projeto.	 in Manage → Project Information.
  grava este atributo do 	 writes this attribute of the 
  nem no 	 nor on the 
@@ -713,7 +718,6 @@ o Revit não aceitou o valor	Revit did not accept the value
 o Revit não deixa alterar este campo	Revit does not allow changing this field
 o Revit não deixa este parâmetro (número, sim/não) ficar vazio: informe um valor	Revit does not let this parameter (number, yes/no) be empty: enter a value
 o Revit não instala o parâmetro 	Revit does not install the parameter 
-o exportador do Revit não calcula pesos e não há parâmetro instalado para esta quantidade	the Revit exporter does not calculate weights and there is no installed parameter for this quantity
 o exportador escreve: 	the exporter writes: 
 o parâmetro 	the parameter 
 pela classificação	by the classification
@@ -738,13 +742,16 @@ vinculado: o valor vem do parâmetro vinculado	linked: the value comes from the 
 , fora do que a ficha pede; 	, outside what the specification asks; 
 : o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não 	: Revit does not let a length, angle, number, integer or yes/no parameter 
 : o exportador não calculou esta quantidade para ele, e o Revit não deixa 	: the exporter did not calculate this quantity for it, and Revit does not let 
+: pede 	: asks for 
 A entidade é definida na classificação.	The entity is set in the classification.
 A relação com o pavimento é definida na modelagem.	The relation to the storey is set in the modelling.
 BIMinFormation: valores das fichas	BIMinFormation: specification values
 Edifício	Building
+Entidade obrigatória: 	Required entity: 
 Gravados: 	Written: 
 Informações do projeto: 	Project Information: 
 O material é definido na modelagem (material do Revit).	The material is set in the modelling (Revit material).
+PredefinedType obrigatório: 	Required PredefinedType: 
 Terreno	Site
 alterado	changed
 automático	automatic
@@ -761,6 +768,7 @@ não exportável	not exportable
 não gravável: 	not writable: 
 não saiu no IFC da última conferência: vincule ou informe	missing in the IFC of the last check: link it or enter it
 o Revit não aceitou o valor em 	Revit did not accept the value in 
+o exportador do Revit não calcula esta quantidade	the Revit exporter does not calculate this quantity
 o exportador escreve 	the exporter writes 
 o exportador lê este parâmetro só no tipo da família, e o elemento não tem tipo no Revit	the exporter reads this parameter only on the family type, and the element has no type in Revit
 o exportador não escreve 	the exporter does not write 
@@ -867,6 +875,7 @@ Total: tudo atendido	Total: everything met
  elemento(s) escolhido(s) não estão mais no modelo.	 chosen element(s) are no longer in the model.
  elemento(s) selecionado(s) no Revit fora da lista (busca, "Só os pendentes" ou "Só os selecionados").	 element(s) selected in Revit outside the list (search, "Only pending" or "Only selected").
  elemento(s): apagar a entidade (IfcExportAs), o tipo predefinido, os códigos de classificação e o que as fichas gravaram? Desfaz-se com Ctrl+Z no Revit.	 element(s): clear the entity (IfcExportAs), the predefined type, the classification codes and what the specifications wrote? Undo with Ctrl+Z in Revit.
+ elementos desses tipos.	 elements of these types.
  elementos do tipo.	 elements of the type.
  elementos escolhidos.	 elements chosen.
  elementos escolhidos: um campo vazio aqui é deixado como está em cada um.	 elements chosen: an empty field here is left as it is in each one.
@@ -876,10 +885,11 @@ Total: tudo atendido	Total: everything met
  lance(s) de escada: a classificação não foi colada (no lance, só o código).	 stair run(s): the classification was not pasted (a run takes only the code).
  não é uma entidade do 	 is not an entity of 
  objeto(s) de tipo.	 type object(s).
+ tipos: os campos que eles têm em comum.	 types: the fields they share.
 (não sai no IFC)	(does not go to the IFC)
 (sem sistema)	(no system)
 (sem tipo)	(no type)
-). Aplique ou descarte o digitado para acompanhar.	). Apply or discard what was typed to follow it.
+). Aplique ou descarte o vínculo ou a classificação escolhidos para acompanhar.	). Apply or discard the chosen link or classification to follow it.
 A lista acompanha o que está selecionado no Revit. A vista do Revit não muda.	The list follows what is selected in Revit. The Revit view does not change.
 A seleção do Revit mudou (	The Revit selection changed (
 Acompanhar	Follow
@@ -892,11 +902,13 @@ Desagrupa os grupos de modelo dos elementos escolhidos (com os grupos dentro del
 Desagrupar	Ungroup
 Desagrupar...	Ungroup...
 Entidade	Entity
+Escolha em Entidade e Tipo predefinido, acima.	Choose it in Entity and Predefined type, above.
 Escolha um elemento na lista. Ctrl+clique, Shift+clique ou arrastar escolhem vários, para preencher os campos que eles têm em comum.	Choose an element in the list. Ctrl+click, Shift+click or dragging choose several, to fill the fields they have in common.
 Este tipo não sai como objeto de tipo no IFC.	This type does not go out as a type object in the IFC.
+Estes tipos não saem como objeto de tipo no IFC.	These types are not exported as type objects in the IFC.
 Fichas reconhecidas: 	Recognized specifications: 
 Grava nos parâmetros do elemento ou do tipo que o exportador lê.	Writes to the parameters of the element or of the type that the exporter reads.
-Há valores digitados e não aplicados neste item. Trocar de item e descartá-los?	There are values typed and not applied in this item. Change item and discard them?
+Há um vínculo ou uma classificação escolhidos e não aplicados neste item. Trocar de item e descartá-los?	A link or classification was chosen for this item and not applied. Switch items and discard it?
 Limpar classificação	Clear classification
 Mais ações da classificação	More classification actions
 Mostrar os 	Show the 
@@ -908,12 +920,15 @@ O que o elemento é no IFC (IfcExportAs).	What the element is in the IFC (IfcExp
 Só os pendentes	Only pending
 Só os selecionados no Revit	Only those selected in Revit
 Tipo predefinido	Predefined type
+Vale para os 	Applies to the 
+Valores digitados e não aplicados: Aplicar grava todos.	Values typed and not applied: Apply writes them all.
 classificação não colada: 	classification not pasted: 
 classificação não colada: lance de escada (só o código)	classification not pasted: stair run (code only)
 isolar os itens selecionados	isolate the selected items
 ler os elementos	read the elements
 mostrar o elemento	show the element
 mostrar o tipo	show the type
+mostrar os tipos	show the types
 seguir a seleção do Revit	follow the Revit selection
 
 # src/BIMinFormation.Revit/UI/ExportForm.cs
@@ -957,6 +972,7 @@ escolha o arquivo IFC.	choose the IFC file.
  entre os pendentes. Escolha Todos para procurar em todos os campos do 	 among the pending ones. Choose All to search every field of the 
  exigência(s) sem atender. 	 requirement(s) not met. 
  ficha(s) dos .ids valem para o 	 specification(s) of the .ids apply to 
+ outro(s) item(ns) com valores não aplicados: Aplicar grava todos. 	 other item(s) with values not applied: Apply writes them all. 
  pendente(s)	 pending
  valor(es) gravado(s) em 	 value(s) written in 
  valor(es) gravado(s), 	 value(s) written, 
@@ -1003,6 +1019,7 @@ Nada copiado: use Copiar num item preenchido.	Nothing copied: use Copy on a fill
 Nada pendente no 	Nothing pending in 
 Nenhum campo com "	No field with "
 Nenhum campo exigido pelos .ids. Escolha Todos para ver os campos do 	No field required by the .ids. Choose All to see the fields of 
+Nenhum campo pendente; falta o que está acima, na entidade ou no tipo predefinido.	No field is pending; what is missing is above, in the entity or the predefined type.
 Nenhuma ficha dos .ids vale para o 	No specification of the .ids applies to 
 O modelo não é salvo.	The model is not saved.
 O valor volta a ser digitado aqui depois de Aplicar.	The value is typed here again after Apply.
@@ -1036,6 +1053,7 @@ neste Revit o exportador não lê a quantidade informada: o vínculo não chegar
 nos elementos da ficha 	in the elements of the specification 
 o exportador deste Revit não exporta este campo	the exporter of this Revit does not export this field
 o exportador deste Revit não lê um parâmetro para este campo	the exporter of this Revit does not read a parameter for this field
+o item não existe mais	the item no longer exists
 pulado	skipped
 refazer as exigências	plan the requirements again
 só propriedades pedidas pelos .ids podem ser vinculadas	only properties required by the .ids can be linked
@@ -1061,6 +1079,7 @@ Espaciais	Spatial
 Há valores digitados e não aplicados em: 	There are values typed and not applied in: 
 Lendo o modelo...	Reading the model...
 abrir a aba	open the tab
+abrir as falhas da pré-validação	open the pre-validation failures
 atualizar a grade	refresh the grid
 colorir a vista	color the view
 limpar as cores	clear the colors
@@ -1092,6 +1111,7 @@ Destino	Destination
  (obrigatória no .ids; nenhum elemento)	 (required in the .ids; no element)
  a conferir	 to check
  elemento(s) coloridos em "	 element(s) colored in "
+ elementos escolhidos: os campos que eles têm em comum.	 elements chosen: the fields they share.
  em cópias que o exportador faz (ex.: escada de vários pavimentos)	 in copies the exporter makes (e.g. multistory stairs)
  estavam a conferir)	 were to be checked)
  falham	 fail
@@ -1109,7 +1129,10 @@ Destino	Destination
 , falham 	, fail 
 . "Voltar ao modelo" mostra o resultado só do modelo.	. "Back to model" shows the model-only result.
 ; para entregar, use Exportar IFC)	; to deliver, use Export IFC)
+A entidade se escolhe em Dados: Abrir em Dados.	The entity is chosen in the Data window: Open in Data.
 A pior situação da ficha. A conferir: só o IFC confirma (material, Pset padrão vazio, classificação, atributos que o exportador preenche).	The worst situation of the specification. To check: only the IFC confirms (material, empty standard Pset, classification, attributes the exporter fills).
+Abre a janela Dados nos Elementos com os elementos que falham na ficha escolhida (ou os escolhidos 	Opens the Data window on Elements with the elements that fail the chosen specification (or the ones chosen 
+Abrir em Dados	Open in Data
 BCF 2.1 (*.bcf)|*.bcf	BCF 2.1 (*.bcf)|*.bcf
 BIMinFormation — Pré-validação — 	BIMinFormation — Pre-validation — 
 BIMinFormation: cores da pré-validação	BIMinFormation: pre-validation colors
@@ -1118,17 +1141,22 @@ Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores sae
 Conferido num IFC temporário (o entregável sai pelo Exportar IFC): 	Checked in a temporary IFC (the deliverable comes from Export IFC): 
 Conferir no IFC	Check in the IFC
 Conferência no IFC não feita.	Check in the IFC not done.
+Escolha o tipo predefinido acima.	Choose the predefined type above.
+Escolha um elemento na lista para preencher aqui os campos da ficha. Ctrl+clique ou Shift+clique escolhem vários.	Choose an element in the list to fill the specification's fields here. Ctrl+click or Shift+click choose several.
 Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir 	Exports a temporary IFC, like the Export button, and evaluates the specifications on it: what is to be checked 
 Exportando um IFC temporário para conferir… (o Revit fica ocupado durante a exportação; o arquivo não é o entregável)	Exporting a temporary IFC to check… (Revit is busy during the export; the file is not the deliverable)
 Falhas em BCF...	Failures as BCF...
 Fichas com elementos: 	Specifications with elements: 
 Filtra as fichas pelo nome.	Filters the specifications by name.
 Gravado: 	Saved: 
+Há valores digitados e não aplicados. Fechar e descartá-los?	There are values typed and not applied. Close and discard them?
 Identidade sem ficha (EOI que não casa com nenhuma ficha)	Identity without specification (EOI that matches no specification)
 Mostra ou esconde o painel de conformidade ao lado da vista (atualiza enquanto você modela).	Shows or hides the compliance panel next to the view (it updates while you model).
+Nenhum elemento falha nesta ficha.	No element fails this specification.
 Não deu para conferir no IFC:	Could not check in the IFC:
 Não deu para gravar: 	Could not save: 
-Ok no modelo: só faltam valores que o exportador calcula. Duplo clique aproxima.	Ok in the model: only values the exporter calculates are missing. Double-click zooms to it.
+Ok no modelo: só faltam valores que o exportador calcula. Duplo clique aproxima.	Ok in the model: only exporter-calculated values are missing. Double-click to zoom.
+Os campos de pavimentos, ambientes e do projeto ficam na janela Dados.	The fields of storeys, spaces and the project are in the Data window.
 Painel	Panel
 Painel de conformidade aberto ao lado da vista.	Compliance panel opened next to the view.
 Painel de conformidade fechado.	Compliance panel closed.
@@ -1143,8 +1171,11 @@ Salvar ▾	Save ▾
 Só com elementos	Only with elements
 Tópicos BCF das falhas	BCF topics of the failures
 Voltar ao modelo	Back to model
+abrir em Dados	open in Data
 avisos do exportador do Revit: 	Revit exporter warnings: 
 conferência no IFC	check in the IFC
+mostrar os campos	show the fields
+na lista, quando são vários), no filtro Pendentes.	in the list, when there are several), with the Pending filter.
 o .ids marca a ficha como obrigatória; vale se o BEP pede esta ficha no projeto	the .ids marks the specification as required; it applies if the BEP requires this specification in the project
 painel de conformidade	compliance panel
 sem ficha	no specification
@@ -1193,7 +1224,7 @@ ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fi
 # src/BIMinFormation.Revit/UI/SpatialPage.cs
  ambiente(s) e 	 space(s) and 
  elemento(s) neste pavimento (com os dos níveis acima que não são pavimento).	 element(s) in this storey (with those of the levels above that are not storeys).
-A seleção do Revit mudou. Aplique ou descarte o digitado para acompanhar.	The Revit selection changed. Apply or discard what was typed to follow it.
+A seleção do Revit mudou. Aplique ou descarte o vínculo ou a classificação escolhidos para acompanhar.	The Revit selection changed. Apply or discard the chosen link or classification to follow it.
 Cota: 	Elevation: 
 Este nível não sai no IFC: seus elementos vão para o pavimento abaixo.	This level does not go to the IFC: its elements go to the storey below.
 Grava nos parâmetros que o exportador lê (Informações do projeto, nível, ambiente).	Writes to the parameters the exporter reads (Project Information, level, room).

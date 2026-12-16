@@ -6,6 +6,8 @@ using System.Windows.Forms;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using BIMinFormation.Core.Prevalidation;
+using BIMinFormation.Revit.Adapter;
+using BIMinFormation.Revit.Commands;
 using BIMinFormation.Revit.Services;
 using Color = System.Drawing.Color;
 using Panel = System.Windows.Forms.Panel;
@@ -73,6 +75,43 @@ namespace BIMinFormation.Revit.UI
         private readonly string _project;
         private bool _filling;
 
+        /// <summary>
+        /// The fields of the elements chosen in the list, filled here (plan I.30 F2b: "vejo item com falha, já preencho"): the
+        /// same panel as the Data window, with the "Pending" filter; Apply writes and the check runs again on the model.
+        /// </summary>
+        private readonly FieldsPanel _fields;
+
+        /// <summary>The fields panel (tests).</summary>
+        internal FieldsPanel Fields => _fields;
+
+        /// <summary>The rows (element ids) whose fields the panel shows.</summary>
+        private List<string> _shownTags = new List<string>();
+
+        /// <summary>The predefined type a specification asks and the elements shown lack (plan I.30 B3, user feedback).</summary>
+        private readonly FlowLayoutPanel _predefinedRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Visible = false, Padding = UiKit.Px(0, 4, 0, 2),
+        };
+
+        private readonly System.Windows.Forms.ComboBox _predefinedBox = new System.Windows.Forms.ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = UiKit.Px(240), Margin = UiKit.Px(0, 3, 0, 2) };
+
+        /// <summary>The entity the box lists the predefined types of, and the rows it was filled for.</summary>
+        private string? _boxEntity;
+        private string _boxRows = "";
+        private bool _boxLoading;
+
+        /// <summary>The box is shown (not the Visible of the control: false while the window is not shown, as in the tests).</summary>
+        private bool _boxShown;
+
+        /// <summary>The predefined type box is shown (tests).</summary>
+        internal bool PredefinedShown => _boxShown;
+
+        /// <summary>Chooses a predefined type in the box, as the user does (tests).</summary>
+        internal void ChoosePredefined(string value) => _predefinedBox.SelectedItem = value;
+
+        /// <summary>The "Pending" filter is set once, when the panel first shows fields; then it is the user's.</summary>
+        private bool _filterSet;
+
         internal int SpecRowCount => _specs.Rows.Count;
         internal int ElementRowCount => _elements.Rows.Count;
         internal string SummaryText => _summary;
@@ -83,7 +122,7 @@ namespace BIMinFormation.Revit.UI
             _result = result;
             _multistory = Warnings(document);
             _project = document.Title;
-            UiKit.Setup(this, Tr.T("BIMinFormation — Pré-validação — ") + Document.Title, new Size(1200, 680));
+            UiKit.Setup(this, Tr.T("BIMinFormation — Pré-validação — ") + Document.Title, new Size(1200, 820));
             StartPosition = FormStartPosition.CenterScreen;
 
             // three columns (plan, I.25 A3): the specification, how many elements, and the worst situation, with the numbers
@@ -128,15 +167,55 @@ namespace BIMinFormation.Revit.UI
             }, 120);
             _tips.SetToolTip(_colorButton, UiKit.Wrap(Tr.T("Colore a vista ativa: vermelho falha, laranja a conferir, verde ok. As cores saem ao fechar a janela.")));
 
-            // elements on top, detail below, with a draggable splitter
+            // the fields of the elements chosen, filled here (plan I.30 F2b)
+            string parametersFile = string.IsNullOrEmpty(context.Profile.ParametersFile) ? ParameterWriter.DefaultParametersFile : context.Profile.ParametersFile!;
+            _fields = new FieldsPanel(document, context, parametersFile, view => PanelView(_shownTags) ?? view,
+                Tr.T("Grava nos parâmetros do elemento ou do tipo que o exportador lê."));
+            _fields.Runner = Run;
+            // values typed in one element wait while another is shown: one Apply writes all (plan I.30 F1)
+            _fields.ItemReader = () =>
+            {
+                var tags = _shownTags.ToList();
+                return () => PanelView(tags);
+            };
+            _fields.ContextChanged = changed => Context = changed;
+            // the header is written before the box decides to show: the rule of the box, not its visibility
+            _fields.EntityHint = view => view.EntityMismatch || view.Target is ElementType
+                                         || (view.Members?.Select(m => m.Entity).Distinct(StringComparer.OrdinalIgnoreCase).Count() ?? 1) > 1
+                ? Tr.T("A entidade se escolhe em Dados: Abrir em Dados.")
+                : Tr.T("Escolha o tipo predefinido acima.");
+            // the predefined type a specification asks, chosen here too (user feedback of 16/12/2026: "não dá pra preencher
+            // pelo pré-validação nesse caso"): the box shows only when it is missing; Apply writes it as the Elements do
+            _fields.Replan = (view, typed) => ElementService.Replan(Document, Context, view, typed,
+                _boxShown ? _boxEntity : null, _boxShown ? ChosenPredefined() : null);
+            _fields.OwnerChanges = PredefinedChanged;
+            _fields.OwnerApply = ApplyPredefined;
+            _fields.Filled += ShowPredefinedRow;
+            _predefinedBox.SelectedIndexChanged += (s, e) =>
+            {
+                if (!_boxLoading) _fields.RequestReplan();
+            };
+            _predefinedRow.Controls.Add(new Label { Text = Tr.T("Tipo predefinido"), AutoSize = true, ForeColor = UiKit.Pending, Margin = UiKit.Px(12, 7, 8, 2) });
+            _predefinedRow.Controls.Add(_predefinedBox);
+            // written: the check runs again on the model (what the IFC check said is from before the change)
+            _fields.Applied += (s, e) => RequestRebuild();
+
+            // elements on top, the detail in the middle, the fields below, with draggable splitters
             var right = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Height = ClientSize.Height };
-            right.SplitterDistance = ClientSize.Height * 50 / 100;
+            right.SplitterDistance = ClientSize.Height * 30 / 100;
             right.Panel1MinSize = UiKit.Px(80);
-            right.Panel2MinSize = UiKit.Px(80);
+            right.Panel2MinSize = UiKit.Px(160);
             right.Panel1.Controls.Add(_elements);
-            right.Panel2.Padding = UiKit.Px(6, 4, 2, 2);
-            right.Panel2.BackColor = SystemColors.Window;
-            right.Panel2.Controls.Add(_detail);
+            var lower = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, Height = ClientSize.Height * 70 / 100 };
+            lower.SplitterDistance = lower.Height * 30 / 100;
+            lower.Panel1MinSize = UiKit.Px(60);
+            lower.Panel2MinSize = UiKit.Px(100);
+            lower.Panel1.Padding = UiKit.Px(6, 4, 2, 2);
+            lower.Panel1.BackColor = SystemColors.Window;
+            lower.Panel1.Controls.Add(_detail);
+            lower.Panel2.Controls.Add(_fields);
+            lower.Panel2.Controls.Add(_predefinedRow);
+            right.Panel2.Controls.Add(lower);
             var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1, Width = ClientSize.Width };
             split.SplitterDistance = ClientSize.Width * 42 / 100;
             split.Panel1MinSize = UiKit.Px(300);
@@ -148,6 +227,10 @@ namespace BIMinFormation.Revit.UI
             _back = UiKit.Button(Tr.T("Voltar ao modelo"), (s, e) => RequestRebuild(), 130);
             _back.Visible = false;
             var probe = UiKit.PrimaryButton(Tr.T("Conferir no IFC"), (s, e) => RequestProbe(), 130);
+            // every element that fails the specification goes to the Data window, not only the one chosen (plan I.30 F2a)
+            var toData = UiKit.Button(Tr.T("Abrir em Dados"), (s, e) => OpenInData(), 120);
+            _tips.SetToolTip(toData, UiKit.Wrap(Tr.T("Abre a janela Dados nos Elementos com os elementos que falham na ficha escolhida (ou os escolhidos ")
+                                             + Tr.T("na lista, quando são vários), no filtro Pendentes.")));
             _tips.SetToolTip(probe, UiKit.Wrap(Tr.T("Exporta um IFC temporário, como o botão Exportar, e avalia as fichas nele: o que está a conferir ")
                                             + Tr.T("vira passa ou falha. O modelo não muda. Em modelos grandes leva o tempo de uma exportação.")));
             // outputs in a menu: pending items, BCF, report and specification table for the BEP
@@ -162,7 +245,7 @@ namespace BIMinFormation.Revit.UI
             Controls.Add(split);
             Controls.Add(top);
             // the main action at the right end (plan, I.25 A3)
-            Controls.Add(UiKit.Footer(_footer, pane, _colorButton, save, _back, close, probe));
+            Controls.Add(UiKit.Footer(_footer, pane, _colorButton, save, toData, _back, close, probe));
             CancelButton = close;
 
             _onlyWithElements.CheckedChanged += (s, e) => FillSpecs();
@@ -179,7 +262,18 @@ namespace BIMinFormation.Revit.UI
             {
                 if (_filling) return;
                 ShowDetail();
+                ShowFields(false);
                 SendSelection();
+            };
+            // values typed and not applied: one question when closing (as the Data window)
+            FormClosing += (s, e) =>
+            {
+                if (e.CloseReason != CloseReason.UserClosing || !Visible || DocumentClosed || !_fields.HasChanges) return;
+                if (MessageBox.Show(this, Tr.T("Há valores digitados e não aplicados. Fechar e descartá-los?"), Text,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                }
             };
             _elements.CellDoubleClick += (s, e) =>
             {
@@ -189,6 +283,173 @@ namespace BIMinFormation.Revit.UI
             Current = this;
             _infos = PrevalidationService.Infos(document);
             FillSpecs();
+        }
+
+        /// <summary>
+        /// The elements to open in the Data window (plan I.30 F2a): the ones chosen in the list when they are several,
+        /// otherwise every element that fails the specification chosen (or is to check, when none fails).
+        /// </summary>
+        internal List<ElementId> ToOpenInData()
+        {
+            var chosen = _elements.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag as string).Where(Listed).Select(t => t!).ToList();
+            IEnumerable<string> tags = chosen;
+            if (chosen.Count < 2)
+            {
+                string? spec = _specs.SelectedRows.Count > 0 ? _specs.SelectedRows[0].Tag as string : null;
+                if (spec == OrphanRow) tags = _result.Orphans.Select(o => o.Element.Id);
+                else if (spec != null && _result.Specifications.FirstOrDefault(s => s.Specification.Name == spec) is { } check)
+                {
+                    var failing = check.Elements.Where(e => e.Status == CheckStatus.Fail).ToList();
+                    if (failing.Count == 0) failing = check.Elements.Where(e => e.Status == CheckStatus.Unknown && !e.OkInModel).ToList();
+                    tags = failing.Count > 0 ? failing.Select(e => e.Element.Id) : chosen;
+                }
+            }
+
+            return tags.Where(Listed).SelectMany(t => Adapter.ModelReader.SelectableIds(Document, t)).Distinct().ToList();
+        }
+
+        private static bool Listed(string? tag) => !string.IsNullOrEmpty(tag) && char.IsDigit(tag![0]);
+
+        private void OpenInData()
+        {
+            var ids = ToOpenInData();
+            if (ids.Count == 0)
+            {
+                _footer.Text = Tr.T("Nenhum elemento falha nesta ficha.");
+                return;
+            }
+
+            Queue.Enqueue(Tr.T("abrir em Dados"), app => DataWindow.OpenElements(app, Document, Context, ids));
+        }
+
+        /// <summary>
+        /// The fields of these rows (an element, a Revit type, several of them merged); <c>null</c> when none is filled here
+        /// (levels, spaces and the project are in the Data window).
+        /// </summary>
+        private FieldView? PanelView(IReadOnlyList<string> tags)
+        {
+            var views = new List<FieldView>();
+            foreach (var tag in tags)
+            {
+                try
+                {
+                    var element = Document.GetElement(Adapter.ModelReader.ElementIdOf(tag));
+                    if (element == null || !element.IsValidObject || element is Level || element is SpatialElement || element is ProjectInfo) continue;
+                    var view = element is ElementType type ? ElementService.TypeView(Document, Context, type) : ElementService.View(Document, Context, element);
+                    if (view != null) views.Add(view);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Pre-validation fields of " + tag, ex);
+                }
+            }
+
+            return views.Count == 0 ? null : FieldService.Merge(views);
+        }
+
+        /// <summary>
+        /// The panel follows the rows chosen; <paramref name="again"/> reads them again (the model changed), keeping what was
+        /// typed when the rows are the same.
+        /// </summary>
+        private void ShowFields(bool again)
+        {
+            var tags = _elements.SelectedRows.Cast<DataGridViewRow>().OrderBy(r => r.Index).Select(r => r.Tag as string).Where(Listed).Select(t => t!).ToList();
+            bool same = tags.SequenceEqual(_shownTags);
+            if (same && !again) return;
+            _shownTags = tags;
+            Run(Tr.T("mostrar os campos"), () =>
+            {
+                if (IsDisposed || !ReferenceEquals(tags, _shownTags)) return; // another row was chosen while this one waited
+                var view = tags.Count == 0 ? null : PanelView(tags);
+                if (view == null)
+                {
+                    _fields.Show(new FieldView { Entity = "IfcElement" }, tags.Count == 0
+                        ? Tr.T("Escolha um elemento na lista para preencher aqui os campos da ficha. Ctrl+clique ou Shift+clique escolhem vários.")
+                        : Tr.T("Os campos de pavimentos, ambientes e do projeto ficam na janela Dados."));
+                    return;
+                }
+
+                string? extra = tags.Count > 1 ? tags.Count + Tr.T(" elementos escolhidos: os campos que eles têm em comum.") : null;
+                _fields.Show(view, extra, same, tags.Count == 1 ? ElementName(tags[0]) : null);
+                if (!_filterSet)
+                {
+                    _filterSet = true;
+                    _fields.ShowPendingFilter();
+                }
+            });
+        }
+
+        /// <summary>The views of the elements shown (one, or each of several).</summary>
+        private IReadOnlyList<FieldView> ShownViews() =>
+            _fields.View.Members ?? (_fields.View.Target != null ? new[] { _fields.View } : Array.Empty<FieldView>());
+
+        private string? ChosenPredefined() => _predefinedBox.SelectedItem is string chosen && chosen.Length > 0 ? chosen : null;
+
+        /// <summary>
+        /// The box shows when a specification asks a predefined type the elements lack (not the entity: that one is chosen in
+        /// the Data window), for elements of one entity, not for a Revit type; it stays while a type is chosen in it.
+        /// </summary>
+        private void ShowPredefinedRow()
+        {
+            var views = ShownViews();
+            string rows = string.Join(",", _shownTags);
+            var entities = views.Select(v => v.Entity).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            bool fits = views.Count > 0 && entities.Count == 1 && views.All(v => v.Target != null && !(v.Target is ElementType));
+            if (rows != _boxRows)
+            {
+                // other rows chosen: the box starts again from what they have
+                _boxRows = rows;
+                _boxEntity = fits ? entities[0] : null;
+                _boxLoading = true;
+                try
+                {
+                    _predefinedBox.Items.Clear();
+                    _predefinedBox.Items.Add("");
+                    if (_boxEntity != null && Context.SchemaCatalog.PredefinedTypes(_boxEntity) is { } values)
+                    {
+                        _predefinedBox.Items.AddRange(values.Cast<object>().ToArray());
+                    }
+
+                    _predefinedBox.SelectedIndex = 0;
+                }
+                finally
+                {
+                    _boxLoading = false;
+                }
+            }
+
+            bool asked = fits && _fields.View.EntityFailures.Count > 0 && !_fields.View.EntityMismatch;
+            bool show = _boxEntity != null && _predefinedBox.Items.Count > 1 && (asked || ChosenPredefined() != null);
+            _boxShown = show;
+            if (_predefinedRow.Visible != show) _predefinedRow.Visible = show;
+            _tips.SetToolTip(_predefinedBox, show ? UiKit.Wrap(string.Join("\n", _fields.View.EntityDetails)) ?? "" : "");
+        }
+
+        /// <summary>A predefined type chosen in the box that differs from one of the elements shown.</summary>
+        private bool PredefinedChanged() =>
+            _boxShown && ChosenPredefined() is { } chosen
+            && ShownViews().Any(v => !string.Equals(v.Row?.State?.PredefinedType, chosen, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Writes the predefined type chosen in each element that differs (one transaction, as the Elements).</summary>
+        private (int Written, IReadOnlyList<string> Failures) ApplyPredefined()
+        {
+            if (!PredefinedChanged()) return (0, Array.Empty<string>());
+            string chosen = ChosenPredefined()!;
+            var empty = new Dictionary<string, string>();
+            var items = ShownViews().Where(v => !string.Equals(v.Row?.State?.PredefinedType, chosen, StringComparison.OrdinalIgnoreCase))
+                .Select(v => (v.Target!, (string?)(_boxEntity ?? v.Entity), (string?)chosen, (IReadOnlyDictionary<string, string>)empty))
+                .ToList();
+            var summary = ElementService.ClassifyMany(Document, Context, items, _fields.ParametersFile);
+            Log.Info("Pre-validation: predefined type " + chosen + " in " + items.Count + " element(s): " + summary.Applied + " applied, "
+                     + summary.Failures.Count + " failures");
+            _boxRows = ""; // read again from the model after Apply
+            return (summary.Applied, summary.Failures);
+        }
+
+        protected override void OnBusy(bool busy)
+        {
+            base.OnBusy(busy);
+            _fields.SetBusy(busy);
         }
 
         /// <summary>Pending items (CSV), BCF or report for the client, from the result shown in the window.</summary>
@@ -290,6 +551,7 @@ namespace BIMinFormation.Revit.UI
         protected override void Rebuild(UIApplication application)
         {
             Context = PluginContext.Create(Document, out _) ?? Context;
+            _fields.SetContext(Context);
             _result = PrevalidationService.Run(Document, Context);
             _multistory = Warnings(Document);
             _infos = PrevalidationService.Infos(Document);
@@ -429,6 +691,8 @@ namespace BIMinFormation.Revit.UI
 
         private void FillElements()
         {
+            // the rows chosen stay chosen when the list is filled again (the model changed, Apply)
+            var chosen = new HashSet<string>(_elements.SelectedRows.Cast<DataGridViewRow>().Select(r => r.Tag as string).Where(Listed).Select(t => t!));
             _filling = true;
             try
             {
@@ -466,6 +730,10 @@ namespace BIMinFormation.Revit.UI
                 }
 
                 _elements.ClearSelection();
+                foreach (DataGridViewRow row in _elements.Rows)
+                {
+                    if (row.Tag is string tag && chosen.Contains(tag)) row.Selected = true;
+                }
             }
             finally
             {
@@ -473,6 +741,7 @@ namespace BIMinFormation.Revit.UI
             }
 
             ShowDetail();
+            ShowFields(true);
         }
 
         private string ElementName(string id) =>
@@ -538,6 +807,7 @@ namespace BIMinFormation.Revit.UI
             }
 
             ShowDetail();
+            ShowFields(false);
         }
     }
 }

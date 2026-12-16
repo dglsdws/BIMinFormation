@@ -241,7 +241,8 @@ namespace BIMinFormation.Revit.Services
             {
                 result = new CellResult(CellStatus.Pending, ExporterCalculatesByRule
                     ? Tr.T("não saiu no IFC da última conferência: vincule ou informe")
-                    : Tr.T("o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe"));
+                    : (ValueOrigins.NotCalculatedReason(Requirement.PropertySet ?? "", Requirement.Name ?? "", Requirement.DataType ?? DataType)
+                       ?? Tr.T("o exportador do Revit não calcula esta quantidade")) + Tr.T(": vincule ou informe"));
             }
 
             // number in the IDS (e.g. IFCCOUNTMEASURE) written to an integer Revit parameter (Pset_DoorWindowGlazingType.GlassLayers):
@@ -350,6 +351,18 @@ namespace BIMinFormation.Revit.Services
         public List<FillCellModel> Cells { get; set; } = new List<FillCellModel>();
         public List<string> Notes { get; set; } = new List<string>();
 
+        /// <summary>
+        /// The entity requirements (entity and predefined type) of the specifications that apply, not met by the element:
+        /// one sentence each (<see cref="FillService.EntityFailures"/>). They count as pending like a cell.
+        /// </summary>
+        public List<string> EntityFailures { get; set; } = new List<string>();
+
+        /// <summary>What each of <see cref="EntityFailures"/> asks and what the element has (for a tooltip).</summary>
+        public List<string> EntityDetails { get; } = new List<string>();
+
+        /// <summary>One of <see cref="EntityFailures"/> is the entity itself (not only the predefined type).</summary>
+        public bool EntityMismatch { get; set; }
+
         public string ElementText => Name + " · " + Category;
 
         public string SpecText => Specifications.Count == 0 ? "" : Specifications.Count == 1
@@ -453,6 +466,8 @@ namespace BIMinFormation.Revit.Services
                 if (recognition.Specifications.Count > 0)
                 {
                     row.Cells = Cells(element, state, recognition.Specifications, context, row.Notes);
+                    row.EntityFailures = EntityFailures(state, recognition.Specifications, model, out bool mismatch, row.EntityDetails);
+                    row.EntityMismatch = mismatch;
                 }
 
                 rows.Add(row);
@@ -502,7 +517,12 @@ namespace BIMinFormation.Revit.Services
                 Snapshot = snapshot,
                 State = state,
             };
-            if (recognition.Specifications.Count > 0) row.Cells = Cells(element, state, recognition.Specifications, context, row.Notes);
+            if (recognition.Specifications.Count > 0)
+            {
+                row.Cells = Cells(element, state, recognition.Specifications, context, row.Notes);
+                row.EntityFailures = EntityFailures(state, recognition.Specifications, model, out bool mismatch, row.EntityDetails);
+                row.EntityMismatch = mismatch;
+            }
             return row;
         }
 
@@ -545,7 +565,12 @@ namespace BIMinFormation.Revit.Services
                 Snapshot = snapshot,
                 State = state,
             };
-            if (recognition.Specifications.Count > 0) row.Cells = Cells(type, state, recognition.Specifications, context, row.Notes);
+            if (recognition.Specifications.Count > 0)
+            {
+                row.Cells = Cells(type, state, recognition.Specifications, context, row.Notes);
+                row.EntityFailures = EntityFailures(state, recognition.Specifications, model, out bool mismatch, row.EntityDetails);
+                row.EntityMismatch = mismatch;
+            }
             return row;
         }
 
@@ -583,7 +608,12 @@ namespace BIMinFormation.Revit.Services
                     Snapshot = snapshot,
                     State = state,
                 };
-                if (recognition.Specifications.Count > 0) row.Cells = Cells(owner, state, recognition.Specifications, context, row.Notes);
+                if (recognition.Specifications.Count > 0)
+                {
+                    row.Cells = Cells(owner, state, recognition.Specifications, context, row.Notes);
+                    row.EntityFailures = EntityFailures(state, recognition.Specifications, model, out bool mismatch, row.EntityDetails);
+                    row.EntityMismatch = mismatch;
+                }
                 rows.Add(row);
             }
         }
@@ -625,6 +655,9 @@ namespace BIMinFormation.Revit.Services
             row.Specifications = specifications;
             row.Cells = cells;
             row.Notes = notes;
+            row.EntityDetails.Clear();
+            row.EntityFailures = EntityFailures(row.State, specifications, row.Snapshot.Model, out bool entityMismatch, row.EntityDetails);
+            row.EntityMismatch = entityMismatch;
             return true;
         }
 
@@ -654,7 +687,10 @@ namespace BIMinFormation.Revit.Services
             // classifications stay those of the model (the typed values are edits to write, not model values)
             var cellState = WithValues(row.State, Array.Empty<(string, string, string, string?)>(), entity, predefined, userDefined, clearPredefined);
             var cells = specifications.Count == 0 ? new List<FillCellModel>() : Cells(element, cellState, specifications, context, notes);
-            return new FillElementRow
+            // the entity and predefined type on screen: choosing the one the specification asks clears it before Apply
+            var details = new List<string>();
+            var failures = EntityFailures(cellState, specifications, row.Snapshot.Model, out bool screenMismatch, details);
+            var replanned = new FillElementRow
             {
                 Id = row.Id,
                 GroupId = row.GroupId,
@@ -664,9 +700,13 @@ namespace BIMinFormation.Revit.Services
                 Specifications = specifications,
                 Cells = cells,
                 Notes = notes,
+                EntityFailures = failures,
+                EntityMismatch = screenMismatch,
                 Snapshot = row.Snapshot,
                 State = row.State,
             };
+            replanned.EntityDetails.AddRange(details);
+            return replanned;
         }
 
         /// <summary>The element with the typed values of the condition properties, as the recognition would read them.</summary>
@@ -719,6 +759,36 @@ namespace BIMinFormation.Revit.Services
             FacetKind.Entity => Tr.T("A entidade é definida na classificação."),
             _ => Tr.T("não gravável: ") + kind,
         };
+
+        /// <summary>
+        /// The entity requirements of the specifications that apply (entity and predefined type, e.g. "PredefinedType
+        /// Obrigatório em Paredes"), evaluated as the Pre-validation does (<see cref="FacetEvaluator"/>), for any entity: the
+        /// ones not met, one sentence each. The Pre-validation failed the element and the Data window said nothing pending
+        /// (user report of 16/12/2026, plan I.30 B3).
+        /// </summary>
+        internal static List<string> EntityFailures(ElementState state, IEnumerable<Specification> specifications, ModelState model,
+            out bool entityMismatch, List<string>? details = null)
+        {
+            entityMismatch = false;
+            var result = new List<string>();
+            foreach (var specification in specifications)
+            {
+                if (specification.Usage == SpecificationUsage.Prohibited) continue;
+                foreach (var facet in specification.Requirements.Facets.OfType<EntityFacet>())
+                {
+                    var check = FacetEvaluator.Evaluate(facet, state, model, FacetContext.Requirement);
+                    if (check.Passed) continue;
+                    bool predefined = check.Reason == FailureReason.PredefinedTypeMismatch;
+                    if (!predefined) entityMismatch = true;
+                    // short (user feedback of 16/12/2026: the list of accepted types was too long on screen); the detail goes
+                    // to the tooltip of the box
+                    result.Add((predefined ? Tr.T("PredefinedType obrigatório: ") : Tr.T("Entidade obrigatória: ")) + specification.Name);
+                    details?.Add(specification.Name + Tr.T(": pede ") + Prevalidator.Asked(facet) + " (" + Prevalidator.Describe(check) + ")");
+                }
+            }
+
+            return result.Distinct().ToList();
+        }
 
         internal static List<FillCellModel> Cells(Element element, ElementState state, IReadOnlyList<Specification> specs,
             PluginContext context, List<string> notes)
@@ -825,7 +895,8 @@ namespace BIMinFormation.Revit.Services
                             cell.QuantityValuesAccepted = ValueOrigins.AcceptsQuantityValues(context.Exporter);
                             cell.ExporterCalculatesByRule = !ValueOrigins.NotCalculatedByExporter(requirement.Facets[0], context.SchemaCatalog);
                             cell.ExporterCalculates = cell.ExporterCalculatesByRule;
-                            string? probed = ProbeService.Quantity(element.Document, state.GlobalId, requirement.PropertySet!, requirement.Name!, out bool exported);
+                            string? probed = ProbeService.Quantity(element.Document, state.GlobalId, requirement.PropertySet!, requirement.Name!, out bool exported,
+                                state.Entity);
                             if (probed != null) cell.ExporterValue = probed;
                             else if (exported) cell.ExporterCalculates = false; // the element came out in the last check without it
 

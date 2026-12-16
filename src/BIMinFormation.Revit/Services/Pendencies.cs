@@ -20,8 +20,14 @@ namespace BIMinFormation.Revit.Services
         public static bool IsPending(CellStatus status) =>
             status is CellStatus.Pending or CellStatus.Invalid or CellStatus.Prohibited or CellStatus.NotExportable;
 
+        /// <summary>
+        /// Nothing required in the row: no cell and no entity requirement not met (a specification that only asks the entity
+        /// or the predefined type has no cell; plan I.30 B3).
+        /// </summary>
+        public static bool Empty(FillElementRow row) => row.Cells.Count == 0 && row.EntityFailures.Count == 0;
+
         /// <summary>Requirements not met in a row (0 = every requirement met).</summary>
-        public static int Count(FillElementRow row) => row.Cells.Count(c => IsPending(c.Evaluate().Status));
+        public static int Count(FillElementRow row) => row.Cells.Count(c => IsPending(c.Evaluate().Status)) + row.EntityFailures.Count;
 
         /// <summary>
         /// Element id → requirements not met, for the elements some specification applies to (an element missing from the
@@ -34,7 +40,7 @@ namespace BIMinFormation.Revit.Services
             foreach (var row in FillService.BuildRows(document, context))
             {
                 long id = row.Id.IdValue();
-                if (row.Cells.Count == 0 || id == info) continue;
+                if (Empty(row) || id == info) continue;
                 result[id] = Count(row);
             }
 
@@ -50,7 +56,7 @@ namespace BIMinFormation.Revit.Services
             var result = new Dictionary<long, int>();
             foreach (var row in FillService.BuildTypeRows(document, context))
             {
-                if (row.Cells.Count > 0) result[row.Id.IdValue()] = Count(row);
+                if (!Empty(row)) result[row.Id.IdValue()] = Count(row);
             }
 
             return result;
@@ -67,7 +73,7 @@ namespace BIMinFormation.Revit.Services
             {
                 var element = document.GetElement(id.ToElementId());
                 var row = element == null || ModelReader.IsPlainRun(element) ? null : FillService.BuildRow(document, context, element);
-                result[id] = row == null || row.Cells.Count == 0 ? (int?)null : Count(row);
+                result[id] = row == null || Empty(row) ? (int?)null : Count(row);
             }
 
             return result;
@@ -80,7 +86,7 @@ namespace BIMinFormation.Revit.Services
         public static int? ProjectLevel(Document document, PluginContext context, string suffix)
         {
             var row = FillService.BuildProjectLevelRow(document, context, suffix);
-            return row == null || row.Cells.Count == 0 ? (int?)null : Count(row);
+            return row == null || Empty(row) ? (int?)null : Count(row);
         }
     }
 }

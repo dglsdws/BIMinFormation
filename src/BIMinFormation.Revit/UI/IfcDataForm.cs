@@ -250,6 +250,23 @@ namespace BIMinFormation.Revit.UI
         /// A ribbon button pressed with the window open: the tab asked comes to the front; the Elements follow what is selected
         /// in Revit now (<paramref name="selection"/>).
         /// </summary>
+        /// <summary>
+        /// The Elements with these elements only, all chosen, and the "Pending" filter (Pre-validation "Abrir em Dados", plan
+        /// I.30 F2a).
+        /// </summary>
+        internal void ShowElements(ICollection<ElementId> ids)
+        {
+            var expanded = ElementService.ExpandGroups(Document, ids);
+            if (_built[(int)DataTab.Elements] == null) _selection = expanded;
+            Front(DataTab.Elements);
+            Run(Tr.T("abrir as falhas da pré-validação"), () =>
+            {
+                var page = Elements ?? (ElementsPage)Open(DataTab.Elements);
+                page.CutTo(expanded);
+                page.Fields.ShowPendingFilter();
+            });
+        }
+
         internal void ShowTab(DataTab tab, ICollection<ElementId>? selection = null)
         {
             if (_built[(int)tab] == null)

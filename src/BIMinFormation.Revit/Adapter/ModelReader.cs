@@ -83,6 +83,14 @@ namespace BIMinFormation.Revit.Adapter
             [(long)BuiltInCategory.OST_Conduit] = "CONDUITSEGMENT",
         };
 
+        /// <summary>Predefined type of an IfcCovering by category, when nothing else gives one (see <see cref="DefaultPredefined"/>).</summary>
+        private static readonly Dictionary<long, string> CoveringPredefined = new Dictionary<long, string>
+        {
+            [(long)BuiltInCategory.OST_Ceilings] = "CEILING",
+            [(long)BuiltInCategory.OST_Floors] = "FLOORING",
+            [(long)BuiltInCategory.OST_Roofs] = "ROOFING",
+        };
+
         /// <summary>
         /// The exporter category mapping (<c>exportlayers-ifc-IAI.txt</c>, installed with Revit in ProgramData): category id
         /// → IFC class and predefined type, for the categories the exporter does not handle in its own code. Measured in Revit
@@ -167,6 +175,10 @@ namespace BIMinFormation.Revit.Adapter
 
             long category = element.Category?.Id.IdValue() ?? 0;
             if (CategoryPredefined.TryGetValue(category, out string? predefined)) return predefined;
+            // a ceiling, floor or roof exported as IfcCovering: the exporter takes the category (revit-ifc Release_27.x.x,
+            // CeilingExporter.ExportCovering, lines 131-142), not the mapping file, which gives the ceilings no type; measured
+            // in Revit 2027 (user report of 16/12/2026: IfcCoveringType .CEILING. for a ceiling without a predefined type)
+            if (Is(entity, "IfcCovering") && CoveringPredefined.TryGetValue(category, out string? covering)) return covering;
             if (!CategoryEntities.TryGetValue((BuiltInCategory)category, out string? usual))
             {
                 return FromExporterFile(element, out var mapped) ? mapped.Predefined : null;
@@ -954,7 +966,11 @@ namespace BIMinFormation.Revit.Adapter
 #endif
 
             string? predefined = Predefined(element, type)
-                                 ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element, entity) : null);
+                                 ?? (entityOverride == null && Text(element, BuiltInParameter.IFC_EXPORT_ELEMENT_AS) == null ? DefaultPredefined(element, entity) : null)
+                                 // exported as IfcCovering by IfcExportAs, without a type: the category one too (a floor as
+                                 // IfcCovering goes out FLOORING)
+                                 ?? (entityOverride == null && Is(entity, "IfcCovering")
+                                     && CoveringPredefined.TryGetValue(element.Category?.Id.IdValue() ?? 0, out string? covering) ? covering : null);
             if (_schema != null && DropsPredefinedType(type, entity, _schema)
                 || swapped && string.Equals(entity, "IfcDistributionElement", StringComparison.OrdinalIgnoreCase))
             {

@@ -68,8 +68,12 @@ namespace BIMinFormation.Exporter
 
         /// <summary>
         /// Standard quantity the Revit exporter does not calculate: the weights (<c>IFCMASSMEASURE</c>: <c>NetWeight</c>,
-        /// <c>GrossWeight</c>, <c>Weight</c>…). Measured in Revit 2027 with the 210 BIM PR specifications (beams, columns,
+        /// <c>GrossWeight</c>, <c>Weight</c>…), measured in Revit 2027 with the 210 BIM PR specifications (beams, columns,
         /// piles, ducts, equipment): no weight came out. The value only gets to the IFC through the <c>Qto_</c> parameter.
+        /// A quantity the exporter calculates for some elements and not for others (<c>Qto_CoveringBaseQuantities.Width</c>:
+        /// revit-ifc WidthCalculator takes it only from an extrusion; the 2027 suite got it for a floor as IfcCovering, the
+        /// user's ceiling and floor of 16/12/2026 had none) stays "calculated": the IFC check tells, element by element, when
+        /// it did not come out, and then the line is pending and editable (ProbeService, plan I.30 B1/B2).
         /// </summary>
         public static bool NotCalculatedByExporter(Facet facet, IfcSchemaCatalog schema)
         {
@@ -79,7 +83,15 @@ namespace BIMinFormation.Exporter
                 return false;
             }
 
-            return IsWeight(schema.PropertySet(set.Text)?.Property(name.Text)?.DataType ?? property.DataType);
+            return NotCalculatedReason(set.Text, name.Text, schema.PropertySet(set.Text)?.Property(name.Text)?.DataType ?? property.DataType) != null;
+        }
+
+        /// <summary>
+        /// Why the exporter does not calculate a standard quantity (a weight), or <c>null</c> when it does.
+        /// </summary>
+        public static string? NotCalculatedReason(string set, string property, string? dataType)
+        {
+            return IsWeight(dataType) ? Tr.T("o exportador do Revit não calcula pesos") : null;
         }
 
         /// <summary>
@@ -292,12 +304,12 @@ namespace BIMinFormation.Exporter
                     : ExporterMap.FindStandardParameter(schema, exporter, pset.Text, property.Text);
                 if (isQto)
                 {
-                    bool weight = IsWeight(propertyTemplate.DataType ?? facet.DataType);
+                    string? notCalculated = NotCalculatedReason(pset.Text, property.Text, propertyTemplate.DataType ?? facet.DataType);
                     return new OriginResult(ValueOrigin.ExporterQuantity,
-                        weight && !AcceptsQuantityValues(exporter)
+                        notCalculated != null && !AcceptsQuantityValues(exporter)
                             ? NoQuantityValues(exporter)
-                            : (weight
-                                  ? Tr.T("o exportador do Revit não calcula pesos: vincule (ex.: peso calculado) ou informe")
+                            : (notCalculated != null
+                                  ? notCalculated + Tr.T(": vincule ou informe")
                                   : Tr.T("calculada com 'Exportar quantidades base'"))
                               + (parameter != null && AcceptsQuantityValues(exporter) ? Tr.T(", ou pelo parâmetro ") + parameter.ParameterName : ""),
                         parameter);

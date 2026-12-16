@@ -71,6 +71,14 @@ namespace BIMinFormation.Core.Profile
             if (errors > 0)
             {
                 messages.Add(errors + Tr.T(" erro(s) nos .ids: as fichas afetadas podem não ser verificáveis."));
+                // which file, line and why (user request of 16/12/2026: "queria saber o erro do IDS"), the first ones
+                foreach (var error in library.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(3))
+                {
+                    messages.Add((error.FilePath != null ? Path.GetFileName(error.FilePath) + (error.Line > 0 ? Tr.T(", linha ") + error.Line : "") + ": " : "")
+                                 + (error.SpecificationName != null ? error.SpecificationName + " — " : "") + error.Message);
+                }
+
+                if (errors > 3) messages.Add(Tr.T("…e mais ") + (errors - 3) + ".");
             }
 
             if (library.Diagnostics.Any(d => d.Code == DiagnosticCodes.DuplicateSpecification))
