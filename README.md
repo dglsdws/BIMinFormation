@@ -8,6 +8,11 @@ the exporter reads. `.ids` files ([buildingSMART IDS 1.0](https://github.com/bui
 them, the add-in highlights what they require and checks the model and the IFC against them. The interface is
 available in English and Brazilian Portuguese.
 
+![The Data window: the fields of a door, with what the specifications require and their status](docs/images/data.png)
+
+> **Beta.** The add-in is tested by automated suites in Revit 2026 and 2027, but it has not been used on real projects
+> yet. Please report problems in [Issues](https://github.com/dglsdws/BIMinFormation/issues).
+
 ## What it does
 
 - **Data**: one window with three tabs, **Project**, **Spatial** (site, building, storeys, spaces) and **Elements**
@@ -15,12 +20,22 @@ available in English and Brazilian Portuguese.
   exporter takes it from; filters **Required**, **Pending** and **All**; classification (entity, predefined type,
   codes); copy and paste between items; link a field to another Revit parameter; color the view by what is pending.
   The window follows the Revit selection.
+
+  ![The model colored by what is pending](docs/images/colored-view.png)
+
 - **Pre-validation** (with `.ids`): checks the specifications on the model before exporting (pass, fail, to check) and,
   with **Check in the IFC**, exports a temporary IFC and evaluates the specifications on it. Writes pending items as
   CSV, BCF and a report.
-- **Export IFC**: the add-in's own export window: IFC version, IFC4 view (Design Transfer or Reference), a base
-  configuration of the project, a **Clean export** option that keeps only the property sets the specifications ask for, and
-  the destination file. **Advanced options...** opens the Revit export window.
+
+  ![Pre-validation: each specification, its elements and why they fail](docs/images/prevalidation.png)
+
+- **Export IFC**: the IFC file is written by Revit's own IFC exporter, not by the add-in. The add-in's window sets
+  up that exporter and runs it: IFC version, IFC4 view (Design Transfer or Reference), a base configuration of the
+  project, a **Clean export** option that keeps only the property sets the specifications ask for, and the destination
+  file. **Advanced options...** opens the Revit export window with that setup.
+
+  ![The Export IFC window](docs/images/export.png)
+
 - **Settings**: the `.ids` source (a file or a folder), the target IFC schema, language and theme, and maintenance
   (profile import and export, cleaning the add-in's parameters).
 
@@ -28,7 +43,7 @@ The add-in only reads the `.ids` files; it never changes them, and it never save
 
 ## Versions
 
-- Revit 2026 and 2027. Revit 2023.1 and 2025 stay on version 0.9.5.
+- Revit 2026 and 2027.
 - IFC2X3, IFC4 and IFC4X3_ADD2 (IFC 4.3 with quantities, IFC4x3 Design Transfer View).
 
 ## Install

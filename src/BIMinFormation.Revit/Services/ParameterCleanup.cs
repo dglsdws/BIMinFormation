@@ -74,16 +74,12 @@ namespace BIMinFormation.Revit.Services
             // specification, so no mapping holds it; it is in use, not a leftover
             Guid? address = PluginContext.Installed.Request("Pset_Address.AddressLines")?.Guid;
             var result = new List<CleanupCandidate>();
-            foreach (var shared in new FilteredElementCollector(document).OfClass(typeof(SharedParameterElement)).Cast<SharedParameterElement>())
+            var shareds = new FilteredElementCollector(document).OfClass(typeof(SharedParameterElement)).Cast<SharedParameterElement>()
+                .Where(s => plugin.Contains(s.GuidValue)).ToList();
+            var counts = CountWithValue(document, shareds);
+            foreach (var shared in shareds)
             {
-                if (!plugin.Contains(shared.GuidValue)) continue;
-                var filter = new ElementParameterFilter(ParameterFilterRuleFactory.CreateHasValueParameterRule(shared.Id));
-                // a text emptied after holding a value still "has value" for Revit (test report of 15/12/2026): it is empty
-                Guid guid = shared.GuidValue;
-                bool Filled(Element element) => element.get_Parameter(guid) is not { StorageType: StorageType.String } text
-                                                || !string.IsNullOrEmpty(text.AsString());
-                int withValue = new FilteredElementCollector(document).WhereElementIsNotElementType().WherePasses(filter).Count(Filled)
-                                + new FilteredElementCollector(document).WhereElementIsElementType().WherePasses(filter).Count(Filled);
+                int withValue = counts.TryGetValue(shared.GuidValue, out int count) ? count : 0;
                 result.Add(new CleanupCandidate
                 {
                     Id = shared.Id,
@@ -98,6 +94,34 @@ namespace BIMinFormation.Revit.Services
             }
 
             return result.OrderBy(c => c.InMapping).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        /// <summary>
+        /// Elements and types with a value in each parameter, in one pass over the document: one collector whose filter is
+        /// "has a value in any of them", then each element found is read (Neon OPT-06; before, two whole collectors per
+        /// parameter). A text emptied after holding a value still "has value" for Revit (test report of 15/12/2026): it counts
+        /// as empty.
+        /// </summary>
+        private static Dictionary<Guid, int> CountWithValue(Document document, IReadOnlyList<SharedParameterElement> shareds)
+        {
+            var counts = new Dictionary<Guid, int>();
+            if (shareds.Count == 0) return counts;
+            var filters = shareds.Select(s => (ElementFilter)new ElementParameterFilter(ParameterFilterRuleFactory.CreateHasValueParameterRule(s.Id)))
+                .ToList();
+            var filter = filters.Count == 1 ? filters[0] : new LogicalOrFilter(filters);
+            var guids = shareds.Select(s => s.GuidValue).ToList();
+            foreach (var element in new FilteredElementCollector(document).WherePasses(filter))
+            {
+                foreach (var guid in guids)
+                {
+                    var parameter = element.get_Parameter(guid);
+                    if (parameter is not { HasValue: true }) continue;
+                    if (parameter.StorageType == StorageType.String && string.IsNullOrEmpty(parameter.AsString())) continue;
+                    counts[guid] = counts.TryGetValue(guid, out int n) ? n + 1 : 1;
+                }
+            }
+
+            return counts;
         }
 
         /// <summary>Parameter names the specifications in use read, with the specifications.</summary>

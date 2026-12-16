@@ -160,7 +160,7 @@ namespace BIMinFormation.Rules
             return false;
         }
 
-        /// <summary>Neither infinity nor NaN (net48 has no <c>double.IsFinite</c>).</summary>
+        /// <summary>Neither infinity nor NaN (netstandard2.0, the target of this project, has no <c>double.IsFinite</c>).</summary>
         public static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
         /// <summary>

@@ -103,6 +103,12 @@ namespace BIMinFormation.Rules
     {
         Occurrence,
         Type,
+
+        /// <summary>
+        /// Not in the model: the value the exporter calculates with the parameter empty (IsExternal, from the type's function or
+        /// the host), read the way it reads it. Counts as the value of the IFC; the windows show it as written by the exporter.
+        /// </summary>
+        Exporter,
     }
 
     /// <summary>Column of an IfcPropertyTableValue.</summary>

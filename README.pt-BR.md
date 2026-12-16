@@ -8,6 +8,11 @@ valores nos parâmetros que o exportador lê. Os arquivos `.ids` ([buildingSMART
 são opcionais: com eles, o plugin destaca o que exigem e confere o modelo e o IFC contra eles. A interface está em
 português do Brasil e em inglês.
 
+![A janela Dados: os campos de uma porta, com o que as fichas exigem e a situação de cada um](docs/images/dados.png)
+
+> **Beta.** O plugin passa pelas suítes de testes automáticos no Revit 2026 e 2027, mas ainda não foi usado em projetos
+> reais. Relate os problemas em [Issues](https://github.com/dglsdws/BIMinFormation/issues).
+
 ## O que faz
 
 - **Dados**: uma janela com três abas, **Projeto**, **Espaciais** (terreno, edifício, pavimentos, ambientes) e
@@ -15,11 +20,21 @@ português do Brasil e em inglês.
   com de onde o exportador tira cada um; filtros **Exigidos**, **Pendentes** e **Todos**; classificação (entidade, tipo
   predefinido, códigos); copiar e colar entre itens; vincular um campo a outro parâmetro do Revit; colorir a vista pelo
   que está pendente. A janela acompanha a seleção do Revit.
+
+  ![O modelo colorido pelo que está pendente](docs/images/colored-view.png)
+
 - **Pré-validação** (com `.ids`): confere as fichas no modelo antes de exportar (passa, falha, a conferir) e, com
   **Conferir no IFC**, exporta um IFC temporário e avalia as fichas nele. Gera pendências em CSV, BCF e relatório.
-- **Exportar IFC**: janela de exportação do próprio plugin: versão IFC, vista do IFC4 (Design Transfer ou Reference),
-  uma configuração base do projeto, a opção **Exportar higienizado**, que deixa só os conjuntos que as fichas pedem, e o arquivo de
-  destino. **Opções avançadas...** abre a janela de exportação do Revit.
+
+  ![Pré-validação: cada ficha, os elementos dela e o motivo de cada falha](docs/images/prevalidacao.png)
+
+- **Exportar IFC**: quem grava o arquivo IFC é o próprio exportador IFC do Revit, não o plugin. A janela do plugin
+  prepara esse exportador e o executa: versão IFC, vista do IFC4 (Design Transfer ou Reference), uma configuração base
+  do projeto, a opção **Exportar higienizado**, que deixa só os conjuntos que as fichas pedem, e o arquivo de destino.
+  **Opções avançadas...** abre a janela de exportação do Revit com essa preparação.
+
+  ![A janela Exportar IFC](docs/images/exportar.png)
+
 - **Configurações**: a fonte dos `.ids` (um arquivo ou uma pasta), o esquema IFC alvo, idioma e tema, e manutenção
   (importar e exportar o perfil, limpar os parâmetros do plugin).
 
@@ -27,7 +42,7 @@ O plugin só lê os `.ids`; nunca os altera, e nunca salva o `.rvt`.
 
 ## Versões
 
-- Revit 2026 e 2027. O Revit 2023.1 e o 2025 ficam na versão 0.9.5.
+- Revit 2026 e 2027.
 - IFC2X3, IFC4 e IFC4X3_ADD2 (o IFC 4.3 com quantidades, na Vista de Transferência de Projeto).
 
 ## Instalar

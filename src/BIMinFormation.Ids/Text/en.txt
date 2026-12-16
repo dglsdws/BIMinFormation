@@ -633,6 +633,7 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
  Preencha no nó do tipo (Família: Tipo), campo 	 Fill it in on the type node (Family: Type), field 
  das Informações do projeto	 of Project Information
  das Informações do projeto, que vence o parâmetro 	 of Project Information, which wins over the parameter 
+ do Revit, que o exportador lê	 of Revit, which the exporter reads
  do terreno. Para mudar, altere ou esvazie 	 of the site. To change it, edit or empty 
  em Gerenciar → Informações do projeto.	 in Manage → Project Information.
  grava este atributo do 	 writes this attribute of the 
@@ -654,6 +655,7 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
 . Não sai no IFC exportado deste Revit.	. It does not come out in the IFC exported by this Revit.
 . Não se edita.	. Not editable.
 : o Revit não deixa este parâmetro ter valor próprio em cada cópia do grupo. 	: Revit does not let this parameter have its own value in each group copy. 
+: sem um parâmetro IsExternal, ele usa a Função do tipo (só Interior dá falso) ou, sem ela, o hospedeiro da porta ou janela; telhados são externos.	: without an IsExternal parameter, it uses the type's Function (only Interior gives false) or, without one, the host of the door or window; roofs are external.
 ; um valor informado só sai exportando do Revit 2027	; a value entered only gets out exporting from Revit 2027
 A entidade e o tipo predefinido vêm da classificação do elemento (IfcExportAs e tipo predefinido).	The entity and the predefined type come from the classification of the element (IfcExportAs and predefined type).
 Atributos do 	Attributes of 
@@ -682,6 +684,7 @@ O exportador do Revit calcula o GlobalId do tipo só na exportação: não se ed
 O exportador do Revit escreve este valor a partir de: 	The Revit exporter writes this value from: 
 O exportador do Revit escreve este valor: não se edita.	The Revit exporter writes this value: not editable.
 O exportador do Revit grava este atributo, mas o plugin ainda não mapeou de onde vem o valor: confira no IFC exportado.	The Revit exporter writes this attribute, but the plugin has not mapped where the value comes from yet: check it in the exported IFC.
+O exportador escreve 	The exporter writes 
 O exportador escreve o 	The exporter writes 
 O exportador lê 	The exporter reads 
 O valor foi apagado aqui. Aplicar deixa o parâmetro vazio no Revit.	The value was cleared here. Apply leaves the parameter empty in Revit.
@@ -732,6 +735,7 @@ vinculado: o valor vem do parâmetro vinculado	linked: the value comes from the 
 (vale para todas as cópias)	(applies to every copy)
 ), e esta ficha pede 	), and this specification requires 
 , fora do que a ficha pede: informe o valor	, outside what the specification asks: enter the value
+, fora do que a ficha pede; 	, outside what the specification asks; 
 : o Revit não deixa parâmetro de comprimento, ângulo, número, inteiro ou sim/não 	: Revit does not let a length, angle, number, integer or yes/no parameter 
 : o exportador não calculou esta quantidade para ele, e o Revit não deixa 	: the exporter did not calculate this quantity for it, and Revit does not let 
 A entidade é definida na classificação.	The entity is set in the classification.
@@ -932,9 +936,11 @@ Opções avançadas abre a janela de exportação do Revit.	Advanced options ope
 Opções avançadas...	Advanced options...
 Os vínculos só saem pelas Opções avançadas.	Linked files are only exported through Advanced options.
 Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Aqui a escolha vale para o IFC4; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na Design Transfer View.	Reference View: simplified geometry, for coordination and review. Design Transfer View: fuller geometry, to take the model to another program. The choice here applies to IFC4; IFC2X3 goes out in Coordination View 2.0 and IFC 4.3 in the Design Transfer View.
+Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Vale para o IFC4 e o IFC 4.3; o IFC2X3 sai na Coordination View 2.0.	Reference View: simplified geometry, for coordination and viewing. Design Transfer View: fuller geometry, to take the model to another program. It applies to IFC4 and IFC 4.3; IFC2X3 goes out in the Coordination View 2.0.
 Selecionar...	Select...
 Versão IFC:	IFC version:
 Vista (IFC4):	View (IFC4):
+Vista:	View:
 a pasta não existe: 	the folder does not exist: 
 escolha o arquivo IFC.	choose the IFC file.
 

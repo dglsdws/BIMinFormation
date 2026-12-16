@@ -164,7 +164,15 @@ namespace BIMinFormation.Exporter
 
         /// <summary>The <c>IFCVersion</c> the plugin exports a schema with, in the view chosen (<see cref="ReferenceView"/>).</summary>
         public string? ViewVersion(IfcSchemaVersion schema) =>
-            schema == IfcSchemaVersion.Ifc4 && ReferenceView ? "IFC4RV" : ExportVersion(schema);
+            schema == IfcSchemaVersion.Ifc4 && ReferenceView ? "IFC4RV"
+            : schema == IfcSchemaVersion.Ifc4X3Add2 && ReferenceView && HasReferenceView43 ? "IFC4x3RV"
+            : ExportVersion(schema);
+
+        /// <summary>
+        /// The exporter has the IFC 4.3 Reference View (<c>IFC4x3RV</c>): Revit 2027 (revit-ifc 27, IFCExporterUIWindow); the
+        /// 2026 one has only <c>IFC4x3</c>.
+        /// </summary>
+        public bool HasReferenceView43 => IfcVersions.Contains("IFC4x3RV");
 
         /// <summary>
         /// The exporter writes this standard set in the view the plugin exports the schema with: revit-ifc Release_27.x.x

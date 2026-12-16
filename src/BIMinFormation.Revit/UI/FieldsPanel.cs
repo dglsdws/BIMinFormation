@@ -1049,7 +1049,9 @@ namespace BIMinFormation.Revit.UI
             }
             else
             {
-                value = new DataGridViewTextBoxCell { Value = initial.Replace("\r\n", "\n").Replace("\n", "\r\n") };
+                // a locked yes/no (the IsExternal the exporter calculates) reads Sim/Não like the list does
+                string text = locked && IsLogical(item) ? Shown(initial) : initial;
+                value = new DataGridViewTextBoxCell { Value = text.Replace("\r\n", "\n").Replace("\n", "\r\n") };
             }
 
             // what the .ids expect (plan, I.16 V3): the unit beside the name ("Width (m)"); the source in Revit and the range
@@ -1662,7 +1664,8 @@ namespace BIMinFormation.Revit.UI
         private void WriteMany(FieldClipboard clip, ISet<string> chosen, bool names)
         {
             var targets = _view.Members!.Select(m => m.Target).Where(t => t != null && t.IsValidObject).Cast<Element>().ToList();
-            Func<Element, FieldView> read = ReadOne ?? (t => _view.Members!.First(m => m.Target == t));
+            FieldView Shown(Element t) => _view.Members!.First(m => m.Target == t);
+            Func<Element, FieldView> read = ReadOne ?? Shown;
             var failures = new List<string>();
             int written = 0;
             var form = FindForm();
@@ -1681,6 +1684,10 @@ namespace BIMinFormation.Revit.UI
                     failures.AddRange(own.Failures);
                 }
 
+                // read again only after something was written (Neon OPT-03): the views of the window are the model as it is
+                bool changed = written > 0;
+                var views = targets.Select(t => changed ? read(t) : Shown(t)).ToList();
+
                 // the fields that decide first, all the elements in one batch; the elements read again; then the others, in one
                 // batch (I.14 P5: one write per element and per pass, up to 2 × N transactions)
                 int pasted = 0, skipped = 0;
@@ -1688,23 +1695,26 @@ namespace BIMinFormation.Revit.UI
                     FieldPaste.Plan(view, clip, i => i.Initial, _ => false, names)
                         .Where(l => chosen.Contains(l.Field.Key) && l.Outcome == PasteOutcome.Pasted && l.Item!.Decides == decides)
                         .ToDictionary(l => l.Item!, l => l.Field.Value);
-                var first = targets.Select(t => read(t)).Select(v => (View: v, Values: Values(v, true))).Where(w => w.Values.Count > 0).ToList();
+                var first = views.Select(v => (View: v, Values: Values(v, true))).Where(w => w.Values.Count > 0).ToList();
                 if (first.Count > 0)
                 {
                     var (count, problems) = FieldService.ApplyMany(_document, _context, first, _parametersFile, Tr.T("colar"));
                     written += count;
                     pasted += first.Sum(w => w.Values.Count);
                     failures.AddRange(problems);
+                    changed |= count > 0;
                 }
 
                 var second = new List<(FieldView View, IReadOnlyDictionary<FieldItem, string> Values)>();
-                foreach (var target in targets)
+                for (int i = 0; i < targets.Count; i++)
                 {
-                    // read after the classification and the fields that decide: the fields they bring are there now (R3-06)
-                    var view = read(target);
-                    skipped += FieldPaste.Plan(view, clip, i => i.Initial, _ => false, names)
-                        .Count(l => chosen.Contains(l.Field.Key) && l.Outcome == PasteOutcome.Skipped);
-                    var values = Values(view, false);
+                    // read after the classification and the fields that decide: the fields they bring are there now (R3-06);
+                    // the same view when nothing was written; one plan per element
+                    var view = changed ? read(targets[i]) : views[i];
+                    var plan = FieldPaste.Plan(view, clip, item => item.Initial, _ => false, names);
+                    skipped += plan.Count(l => chosen.Contains(l.Field.Key) && l.Outcome == PasteOutcome.Skipped);
+                    var values = plan.Where(l => chosen.Contains(l.Field.Key) && l.Outcome == PasteOutcome.Pasted && !l.Item!.Decides)
+                        .ToDictionary(l => l.Item!, l => l.Field.Value);
                     if (values.Count > 0) second.Add((view, values));
                 }
 

@@ -18,7 +18,7 @@ namespace BIMinFormation.Revit.Services
         public static List<string> InUse(Document document, PluginContext context)
         {
             var model = ModelCache.Read(document, context);
-            var recognizer = new Recognizer(context.Library.Specifications);
+            var recognizer = context.Recognizer;
             var used = new HashSet<string>(model.Elements.SelectMany(e => recognizer.Recognize(e, model).Specifications).Select(s => s.Name));
             return context.Library.Specifications.Select(s => s.Name).Where(used.Contains).Distinct().ToList();
         }

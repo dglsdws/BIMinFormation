@@ -117,7 +117,8 @@ namespace BIMinFormation.Core.Mapping
                 // (Pset_DoorWindowGlazingType…), which the mapping puts in user sets (ExporterCatalog.WritesInExportView)
                 IfcSchemaVersion.Ifc2X3 or IfcSchemaVersion.Ifc4 => exporter.ViewVersion(schema), // IFC4: DTV or RV (plan, I.29)
                 // 2026 and 2027: IFC4x3 writes IFC4X3_ADD2 with quantities
-                IfcSchemaVersion.Ifc4X3Add2 => "IFC4x3",
+                // 2027 also has the 4.3 Reference View (IFC4x3RV), chosen like the IFC4 one
+                IfcSchemaVersion.Ifc4X3Add2 => exporter.ViewVersion(schema),
                 _ => null,
             };
 

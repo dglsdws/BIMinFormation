@@ -156,24 +156,35 @@ namespace BIMinFormation.Core.Prevalidation
             // index: each element is tested only against the specifications that may apply to it (same result as testing one by one)
             var index = new SpecificationIndex(specifications);
             var bySpecification = specifications.ToDictionary(s => s, s => new List<ElementCheck>());
+            // an element with a specification that is not prohibited is never an orphan identity (Recognizer): only the others
+            // are recognized again (Neon OPT-05: the whole model went through a second index)
+            var orphanCandidates = new List<ElementState>();
             foreach (var element in model.Elements)
             {
+                bool applies = false;
                 foreach (var specification in index.Applicable(element, model))
                 {
+                    if (specification.Usage != SpecificationUsage.Prohibited) applies = true;
                     var result = SpecificationEvaluator.EvaluateElement(specification, element, model);
                     bySpecification[specification].Add(new ElementCheck(element, specification.Requirements.Facets
-                        .Select(f => ZeroInPositive(f, element, schema)
-                                     ?? NotWritten(f, element, schema, exporter)
-                                     ?? OnlyFromParameter(f, element, result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result, schema, exporter)
-                                     ?? Check(f, result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result, schema, exporter))
+                        .Select(f =>
+                        {
+                            var failure = result.Failures.FirstOrDefault(x => ReferenceEquals(x.Facet, f))?.Result;
+                            return ZeroInPositive(f, element, schema)
+                                   ?? NotWritten(f, element, schema, exporter)
+                                   ?? OnlyFromParameter(f, element, failure, schema, exporter)
+                                   ?? Check(f, failure, schema, exporter);
+                        })
                         .ToList()));
                 }
+
+                if (!applies) orphanCandidates.Add(element);
             }
 
             var checks = specifications.Select(s => new SpecificationCheck(s, bySpecification[s])).ToList();
 
             var recognizer = new Recognizer(specifications);
-            var orphans = model.Elements.Select(e => recognizer.Recognize(e, model))
+            var orphans = orphanCandidates.Select(e => recognizer.Recognize(e, model))
                 .Where(r => r.Status == RecognitionStatus.OrphanIdentity)
                 .ToList();
             return new PrevalidationResult(checks, orphans, model);
@@ -198,11 +209,6 @@ namespace BIMinFormation.Core.Prevalidation
         }
 
         /// <summary>
-        /// A required attribute this Revit measurably does not write for the element's entity (<c>none</c> in the paths file,
-        /// e.g. IfcWindowType.PartitioningType in 2027): it fails in the IFC whatever the model holds. The facet alone does not
-        /// know the entity (<see cref="ValueOrigins"/>), so the element's entity is looked up here.
-        /// </summary>
-        /// <summary>
         /// An attribute the exporter writes only from its override parameter, with nothing of its own when it is empty: the
         /// Description of an element (the generic IfcRoot line; NamingUtil.GetDescriptionOverride gets a null original).
         /// Measured on Snowdon in Revit 2026 (usage test of 15/12/2026): 1078 walls without Description in the IFC, "a
@@ -224,6 +230,11 @@ namespace BIMinFormation.Core.Prevalidation
                 Tr.T("vazio no modelo: o exportador só escreve a Description pelo parâmetro ") + string.Join(Tr.T(" ou "), path.Parameters));
         }
 
+        /// <summary>
+        /// A required attribute this Revit measurably does not write for the element's entity (<c>none</c> in the paths file,
+        /// e.g. IfcWindowType.PartitioningType in 2027): it fails in the IFC whatever the model holds. The facet alone does not
+        /// know the entity (<see cref="ValueOrigins"/>), so the element's entity is looked up here.
+        /// </summary>
         private static RequirementCheck? NotWritten(Facet facet, ElementState element, IfcSchemaCatalog schema, ExporterCatalog exporter)
         {
             if (!(facet is AttributeFacet { Name: SimpleValue { Text: { Length: > 0 } name } } attribute)

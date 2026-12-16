@@ -261,6 +261,19 @@ namespace BIMinFormation.Revit.Services
                             name += "[Type]";
                         }
 
+                        // the native parameter the exporter reads for this standard property (FireRating in "Classificação de
+                        // incêndio"…): shown and written there, no Pset_X.Prop created (user decision of 15/12/2026)
+                        if (existing == null && field.Source == FieldSource.StandardParameter && field.PropertySet != null && field.Property != null
+                            && ModelReader.NativeStandard(target, field.PropertySet, field.Property, out var native, out bool nativeOnType) is { } nativeParameter)
+                        {
+                            item.Field = native;
+                            item.OnType = nativeOnType || target is ElementType;
+                            item.Source = Tr.T("parâmetro ") + nativeParameter.Definition.Name + Tr.T(" do Revit, que o exportador lê")
+                                          + (nativeOnType ? Tr.T(" no tipo (vale para todos os elementos do tipo)") : "");
+                            item.Value = Text(nativeParameter);
+                            break;
+                        }
+
                         item.ParameterName = name;
                         item.StandardParameter = field.Source != FieldSource.Override;
                         item.Definition = field.Standard;
@@ -276,6 +289,15 @@ namespace BIMinFormation.Revit.Services
                         {
                             item.Locked = Tr.T("O exportador calcula esta quantidade a partir da geometria do modelo.") + "\n"
                                           + Tr.T("Um valor informado aqui substitui o que o exportador escreve no IFC.");
+                        }
+                        else if (field.ExporterCalculator == "IsExternalCalculator" && existing == null && item.Value.Length == 0
+                                 && ModelReader.IsExternalByExporter(target) is { } external)
+                        {
+                            // what the exporter writes, read as it reads it (user decision of 15/12/2026): shown as the value
+                            item.Value = external ? "true" : "false";
+                            item.Locked = Tr.T("O exportador escreve ") + LogicalText.Shown(item.Value)
+                                          + Tr.T(": sem um parâmetro IsExternal, ele usa a Função do tipo (só Interior dá falso) ou, sem ela, o hospedeiro da porta ou janela; telhados são externos.")
+                                          + "\n" + Tr.T("Um valor informado aqui substitui o que o exportador escreve no IFC.");
                         }
                         else if (field.ExporterCalculator != null && existing == null && item.Value.Length == 0)
                         {
@@ -1020,7 +1042,7 @@ namespace BIMinFormation.Revit.Services
                     continue;
                 }
 
-                var parameter = item.Field is { } field ? target.get_Parameter(field)
+                var parameter = item.Field is { } field ? Owner(target, item).get_Parameter(field)
                     : item.ParameterName != null ? Owner(target, item).LookupParameter(item.ParameterName) : null;
                 if (parameter != null && parameter.StorageType == StorageType.String && item.Field == null && !item.OnType
                     && target.GroupId != ElementId.InvalidElementId)

@@ -58,8 +58,7 @@ namespace BIMinFormation.Revit.UI
         public static Color Warning => Theme.Warning;
 
         /// <summary>
-        /// The theme the settings ask for: "auto" follows Revit (dark only from Revit 2024 on; the 2023 has no dark theme), and
-        /// "light"/"dark" force it (the dark one also in the 2023).
+        /// The theme the settings ask for: "auto" follows Revit, and "light"/"dark" force it.
         /// </summary>
         public static Theme Resolve(string setting) =>
             setting == "dark" ? Theme.Dark
@@ -162,6 +161,7 @@ namespace BIMinFormation.Revit.UI
             if (OwnColors.TryGetValue(control, out _)) return;
             var theme = Theme;
             if (control is Label and not LinkLabel || control is ButtonBase) HookDisabled(control);
+            if (control is CheckBox { Appearance: Appearance.Normal } check) HookCheckGlyph(check);
             if (control is ComboBox hooked) NativeTheme.HookCombo(hooked);
             switch (control)
             {
@@ -251,8 +251,105 @@ namespace BIMinFormation.Revit.UI
             control.EnabledChanged += (s, e) => control.Invalidate();
         }
 
+        private static readonly ConditionalWeakTable<Control, object> CheckHooks = new ConditionalWeakTable<Control, object>();
+
+        /// <summary>
+        /// The box of a check box: Windows draws it white on the dark background (user request of 15/12/2026, "uma cor
+        /// condizente, um cinza"). In the dark theme it is drawn again over the glyph (<see cref="DrawCheckGlyph"/>); the light
+        /// theme keeps the one of Windows.
+        /// </summary>
+        private static void HookCheckGlyph(CheckBox check)
+        {
+            if (CheckHooks.TryGetValue(check, out _)) return;
+            CheckHooks.Add(check, new object());
+            check.Paint += (s, e) =>
+            {
+                if (!Theme.IsDark) return;
+                // the box Windows draws grows with the DPI of the control (16 px at 125%); GetGlyphSize can give the 96 dpi
+                // size (13 px), which left the right edge of the Windows box white beside the grey one (Dados window, user
+                // report of 15/12/2026)
+                var measured = System.Windows.Forms.CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal);
+                int scaled = (int)Math.Round(13 * check.DeviceDpi / 96.0);
+                var size = new Size(Math.Max(measured.Width, scaled), Math.Max(measured.Height, scaled));
+                int top = check.CheckAlign switch
+                {
+                    ContentAlignment.TopLeft or ContentAlignment.TopCenter or ContentAlignment.TopRight => 0,
+                    ContentAlignment.BottomLeft or ContentAlignment.BottomCenter or ContentAlignment.BottomRight => check.ClientSize.Height - size.Height,
+                    // Windows puts the box one pixel above the middle (seen in Revit 2026 at 125%: the white edge of its box
+                    // showed above the grey one, user report of 15/12/2026)
+                    _ => Math.Max(0, (check.ClientSize.Height - size.Height) / 2 - 1),
+                };
+                int left = check.RightToLeft == RightToLeft.Yes ? check.ClientSize.Width - size.Width : 0;
+                var back = check.BackColor.A < 255 ? check.Parent?.BackColor ?? Theme.Surface : check.BackColor;
+                bool ltr = check.RightToLeft != RightToLeft.Yes;
+                // left to right: the whole control is drawn again (box and text), so nothing of the Windows box is left
+                // wherever and however large Windows drew it (the white edge stayed in the Dados window even sized by the DPI,
+                // user report of 15/12/2026); right to left, only the column of the box
+                using (var brush = new SolidBrush(back))
+                    e.Graphics.FillRectangle(brush, ltr ? check.ClientRectangle
+                        : new Rectangle(Math.Max(0, left - 1), 0, size.Width + 2, check.ClientSize.Height));
+                // one pixel in from the left edge, so its border shows also when the control touches the edge of its panel
+                int inset = ltr ? 1 : 0;
+                DrawCheckGlyph(e.Graphics, new Rectangle(left + inset, top, size.Width - 1, size.Height), check.CheckState, check.Enabled);
+                if (ltr && check.Text.Length > 0)
+                {
+                    int textLeft = inset + size.Width + (int)Math.Round(4 * check.DeviceDpi / 96.0);
+                    var area = new Rectangle(textLeft + check.Padding.Left, check.Padding.Top,
+                        Math.Max(0, check.ClientSize.Width - textLeft - check.Padding.Horizontal), Math.Max(0, check.ClientSize.Height - check.Padding.Vertical));
+                    var flags = TextFormatFlags.NoPadding | TextFormatFlags.Left
+                                | (check.TextAlign is ContentAlignment.TopLeft or ContentAlignment.TopCenter or ContentAlignment.TopRight ? TextFormatFlags.Top
+                                    : check.TextAlign is ContentAlignment.BottomLeft or ContentAlignment.BottomCenter or ContentAlignment.BottomRight ? TextFormatFlags.Bottom
+                                    : TextFormatFlags.VerticalCenter);
+                    if (!check.AutoSize) flags |= TextFormatFlags.WordBreak;
+                    if (!check.UseMnemonic) flags |= TextFormatFlags.NoPrefix;
+                    TextRenderer.DrawText(e.Graphics, check.Text, check.Font, area, check.Enabled ? check.ForeColor : Theme.DisabledText, flags);
+                }
+            };
+        }
+
+        /// <summary>
+        /// A check box of the dark theme: a grey box with a lighter border; checked, the accent with a white tick; mixed, a
+        /// grey bar; turned off, dimmer.
+        /// </summary>
+        internal static void DrawCheckGlyph(Graphics graphics, Rectangle glyph, CheckState state, bool enabled)
+        {
+            var theme = Theme;
+            var box = new Rectangle(glyph.X, glyph.Y, Math.Max(4, glyph.Width - 1), Math.Max(4, glyph.Height - 1));
+            var smoothing = graphics.SmoothingMode;
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            try
+            {
+                bool on = state == CheckState.Checked;
+                var fill = on ? (enabled ? theme.Accent : Color.FromArgb(70, 90, 105)) : enabled ? theme.Button : theme.Surface;
+                var border = on ? fill : enabled ? Color.FromArgb(125, 125, 130) : theme.Border;
+                using (var brush = new SolidBrush(fill)) graphics.FillRectangle(brush, box);
+                using (var pen = new Pen(border)) graphics.DrawRectangle(pen, box);
+                if (on)
+                {
+                    using var tick = new Pen(enabled ? Color.White : theme.DisabledText, Math.Max(1.5f, box.Width / 7f));
+                    graphics.DrawLines(tick, new[]
+                    {
+                        new PointF(box.Left + box.Width * 0.22f, box.Top + box.Height * 0.52f),
+                        new PointF(box.Left + box.Width * 0.42f, box.Top + box.Height * 0.72f),
+                        new PointF(box.Left + box.Width * 0.78f, box.Top + box.Height * 0.30f),
+                    });
+                }
+                else if (state == CheckState.Indeterminate)
+                {
+                    using var bar = new SolidBrush(enabled ? theme.Muted : theme.DisabledText);
+                    graphics.FillRectangle(bar, box.Left + box.Width / 4, box.Top + box.Height * 2 / 5, box.Width / 2 + 1, Math.Max(2, box.Height / 5));
+                }
+            }
+            finally
+            {
+                graphics.SmoothingMode = smoothing;
+            }
+        }
+
         private static void RedrawDisabled(Control control, Graphics graphics)
         {
+            // a check box of the dark theme is drawn whole, text included, by HookCheckGlyph
+            if (control is CheckBox { Appearance: Appearance.Normal, RightToLeft: not RightToLeft.Yes } box && CheckHooks.TryGetValue(box, out _)) return;
             var back = control.BackColor.A < 255 ? control.Parent?.BackColor ?? Theme.Surface : control.BackColor;
             Rectangle area;
             ContentAlignment align;
@@ -359,6 +456,12 @@ namespace BIMinFormation.Revit.UI
             if (!GridVisualHeaders.TryGetValue(grid, out _)) GridVisualHeaders.Add(grid, grid.EnableHeadersVisualStyles);
             GridVisualHeaders.TryGetValue(grid, out object? visual);
             grid.EnableHeadersVisualStyles = !theme.IsDark && (bool)visual!;
+            if (!GridChecks.TryGetValue(grid, out _))
+            {
+                GridChecks.Add(grid, new object());
+                grid.CellPainting += PaintGridCheck;
+            }
+
             foreach (DataGridViewRow row in grid.Rows)
             {
                 PaintStyle(row.DefaultCellStyle);
@@ -367,6 +470,25 @@ namespace BIMinFormation.Revit.UI
                     if (cell.HasStyle) PaintStyle(cell.Style);
                 }
             }
+        }
+
+        private static readonly ConditionalWeakTable<DataGridView, object> GridChecks = new ConditionalWeakTable<DataGridView, object>();
+
+        /// <summary>The check box of a grid cell in the dark theme: the same grey box as <see cref="DrawCheckGlyph"/>.</summary>
+        private static void PaintGridCheck(object? sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (!Theme.IsDark || e.RowIndex < 0 || e.ColumnIndex < 0 || !(sender is DataGridView grid)
+                || !(grid.Rows[e.RowIndex].Cells[e.ColumnIndex] is DataGridViewCheckBoxCell cell) || e.Graphics == null)
+                return;
+            e.Paint(e.CellBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
+            var value = e.FormattedValue;
+            var state = value is CheckState c ? c : value is bool b ? (b ? CheckState.Checked : CheckState.Unchecked)
+                : Equals(value, cell.TrueValue) ? CheckState.Checked : CheckState.Unchecked;
+            var size = System.Windows.Forms.CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal);
+            var glyph = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - size.Width) / 2, e.CellBounds.Y + (e.CellBounds.Height - size.Height) / 2,
+                size.Width, size.Height);
+            DrawCheckGlyph(e.Graphics, glyph, state, !cell.ReadOnly && !grid.ReadOnly);
+            e.Handled = true;
         }
 
         /// <summary>Whether the header of each grid used the visual style when first painted (for the way back to the light theme).</summary>

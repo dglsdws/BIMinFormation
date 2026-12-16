@@ -11,8 +11,9 @@ namespace BIMinFormation.Revit.Adapter
 {
     /// <summary>
     /// Catalog of the IFC exporter of the installation in use, read at run time (IFC versions in the API, PropertySets
-    /// file types, standard Pset parameters). This way the plugin knows, for example, that Revit 2023.1 exports IFC 4.3 and
-    /// 2023.0 does not. If reading fails, it uses the embedded catalog of the same year (or the newest).
+    /// file types, standard Pset parameters). This way the plugin knows, for example, that the 2027 exporter offers IFC 4.3
+    /// in the Reference View and the 2026 one does not. If reading fails, it uses the embedded catalog of the same year (or
+    /// the newest).
     /// </summary>
     public static class RuntimeExporter
     {

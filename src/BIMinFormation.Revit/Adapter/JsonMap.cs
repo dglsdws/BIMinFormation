@@ -6,8 +6,7 @@ using System.Text.Json.Nodes;
 namespace BIMinFormation.Revit.Adapter
 {
     /// <summary>
-    /// JSON object editable by key (configuration of the Revit export window). In 2023 (.NET Framework) through
-    /// JavaScriptSerializer, the same the window uses; in 2025+ (.NET 8/10) through System.Text.Json. Unknown keys pass
+    /// JSON object editable by key (configuration of the Revit export window), through System.Text.Json. Unknown keys pass
     /// through untouched.
     /// </summary>
     internal sealed class JsonMap

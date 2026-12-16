@@ -63,11 +63,33 @@ namespace BIMinFormation.Exporter
     {
         private static readonly ConcurrentDictionary<int, ExporterMap?> Cache = new ConcurrentDictionary<int, ExporterMap?>();
 
-        private readonly HashSet<string> _pairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // keys without a string built on each query (Neon OPT-06): these are asked thousands of times while reading and
+        // prevalidating. The block of the schema (IFC2X3, IFC4, IFC4X3) is an index, the rest a pair
+        private const int Blocks = 3;
+        private readonly HashSet<(string Entity, string Attribute)> _pairs = new HashSet<(string, string)>(PairComparer.IgnoreCase);
         private readonly HashSet<string> _late = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, ExporterPsetEntry> _psets = new Dictionary<string, ExporterPsetEntry>(StringComparer.Ordinal);
-        private readonly HashSet<string> _sets = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, string[]> _preCreated = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        private readonly Dictionary<(string Set, string Property), ExporterPsetEntry>[] _psets = NewBlocks<Dictionary<(string, string), ExporterPsetEntry>>();
+        private readonly HashSet<string>[] _sets = NewBlocks<HashSet<string>>();
+        private readonly Dictionary<string, string[]>[] _preCreated = NewBlocks<Dictionary<string, string[]>>();
+
+        private static T[] NewBlocks<T>() where T : new()
+        {
+            var blocks = new T[Blocks];
+            for (int i = 0; i < Blocks; i++) blocks[i] = new T();
+            return blocks;
+        }
+
+        /// <summary>Two strings compared ordinal, or ordinal ignoring case.</summary>
+        private sealed class PairComparer : IEqualityComparer<(string, string)>
+        {
+            public static readonly PairComparer IgnoreCase = new PairComparer();
+
+            public bool Equals((string, string) x, (string, string) y) =>
+                StringComparer.OrdinalIgnoreCase.Equals(x.Item1, y.Item1) && StringComparer.OrdinalIgnoreCase.Equals(x.Item2, y.Item2);
+
+            public int GetHashCode((string, string) pair) =>
+                unchecked(StringComparer.OrdinalIgnoreCase.GetHashCode(pair.Item1) * 397 ^ StringComparer.OrdinalIgnoreCase.GetHashCode(pair.Item2));
+        }
 
         public int Year { get; private set; }
 
@@ -91,7 +113,7 @@ namespace BIMinFormation.Exporter
             var ancestry = schema?.Entity(entity) != null
                 ? schema.Ancestry(entity).Select(e => e.Name)
                 : new[] { entity, "IfcRoot" };
-            return ancestry.Any(name => _pairs.Contains(name + "." + attribute));
+            return ancestry.Any(name => _pairs.Contains((name, attribute)));
         }
 
         /// <summary>
@@ -99,7 +121,7 @@ namespace BIMinFormation.Exporter
         /// <c>null</c> when the exporter does not define it (plan I.19 Z4).
         /// </summary>
         public ExporterPsetEntry? Property(IfcSchemaCatalog schema, string propertySet, string property) =>
-            _psets.TryGetValue(Block(schema.Version) + "\t" + propertySet + "\t" + property, out var entry) ? entry : null;
+            _psets[Block(schema.Version)].TryGetValue((propertySet, property), out var entry) ? entry : null;
 
         /// <summary>
         /// The standard parameter of a property the exporter defines but Revit does not install (plan I.19 Z4): the name the
@@ -131,16 +153,25 @@ namespace BIMinFormation.Exporter
         /// option takes them out (IFC 4.3 door and window panel). Empty when there are none.
         /// </summary>
         public IReadOnlyList<string> AddedToType(IfcSchemaCatalog schema, string propertySet) =>
-            _preCreated.TryGetValue(Block(schema.Version) + "\t" + propertySet, out var properties) ? properties : Array.Empty<string>();
+            _preCreated[Block(schema.Version)].TryGetValue(propertySet, out var properties) ? properties : Array.Empty<string>();
 
         /// <summary>The exporter defines this standard set in the schema's block (plan I.19 Z4).</summary>
-        public bool HasPropertySet(IfcSchemaCatalog schema, string propertySet) => _sets.Contains(Block(schema.Version) + "\t" + propertySet);
+        public bool HasPropertySet(IfcSchemaCatalog schema, string propertySet) => _sets[Block(schema.Version)].Contains(propertySet);
 
-        private static string Block(IfcSchemaVersion version) => version switch
+        private static int Block(IfcSchemaVersion version) => version switch
         {
-            IfcSchemaVersion.Ifc2X3 => "IFC2X3",
-            IfcSchemaVersion.Ifc4 => "IFC4",
-            _ => "IFC4X3",
+            IfcSchemaVersion.Ifc2X3 => 0,
+            IfcSchemaVersion.Ifc4 => 1,
+            _ => 2,
+        };
+
+        /// <summary>The block of a schema name in the inventory (IFC2X3, IFC4, IFC4X3); -1 for any other.</summary>
+        private static int Block(string name) => name switch
+        {
+            "IFC2X3" => 0,
+            "IFC4" => 1,
+            "IFC4X3" => 2,
+            _ => -1,
         };
 
         /// <summary>The type name of the Revit shared parameter files for a spec (<c>Length</c> → <c>LENGTH</c>).</summary>
@@ -166,23 +197,29 @@ namespace BIMinFormation.Exporter
 
                 if (line.Length == 0 || line[0] == '#') continue;
                 string[] f = line.Split('\t');
-                if (f[0] == "ATTR" && f.Length > 2) map._pairs.Add(f[1] + "." + f[2]);
+                if (f[0] == "ATTR" && f.Length > 2) map._pairs.Add((f[1], f[2]));
                 else if (f[0] == "LATE" && f.Length > 1) map._late.Add(f[1]);
                 else if (f[0] == "PRECREATED" && f.Length > 3)
                 {
                     // PRECREATED set properties schemas condition location
                     var blocks = f[3] == "-" ? new[] { "IFC2X3", "IFC4", "IFC4X3" } : f[3].Split(',');
-                    foreach (string block in blocks) map._preCreated[block + "\t" + f[1]] = f[2].Split(',');
+                    foreach (string name in blocks)
+                    {
+                        int block = Block(name);
+                        if (block >= 0) map._preCreated[block][f[1]] = f[2].Split(',');
+                    }
                 }
                 else if (f[0] == "PSET" && f.Length > 7)
                 {
                     // PSET set property parameters PropertyType calculator entities schema
-                    map._psets[f[7] + "\t" + f[1] + "\t" + f[2]] = new ExporterPsetEntry(f[1], f[2],
+                    int block = Block(f[7]);
+                    if (block < 0) continue;
+                    map._psets[block][(f[1], f[2])] = new ExporterPsetEntry(f[1], f[2],
                         f[3] == "-" ? new string[0] : f[3].Split(','),
                         f[4] == "-" ? null : f[4],
                         f[5] == "-" ? null : f[5],
                         f[6] == "-" ? new string[0] : f[6].Split(','));
-                    map._sets.Add(f[7] + "\t" + f[1]);
+                    map._sets[block].Add(f[1]);
                 }
             }
 

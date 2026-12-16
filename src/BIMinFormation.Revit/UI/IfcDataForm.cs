@@ -69,7 +69,9 @@ namespace BIMinFormation.Revit.UI
             _parametersFile = parametersFile;
             _selection = selection;
             UiKit.Setup(this, Tr.T("BIMinFormation — Dados"), new Size(1200, 720));
-            MinimizeBox = false;
+            // minimize stays (user request of 15/12/2026): the window is modeless, and the Dados button brings it back
+            // (Commanding.Front restores it); the dialogs that block Revit (Exportar, Colar, Vincular, Limpar) keep it off
+            MinimizeBox = true;
             var settings = PluginSettings.Load();
             if (settings.DataWidth > 0 && settings.DataHeight > 0)
             {

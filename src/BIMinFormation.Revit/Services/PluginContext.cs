@@ -56,6 +56,17 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Recognizer of the specifications in use, built once per context.</summary>
         public Core.Classification.Recognizer Recognizer => _recognizer ??= new Core.Classification.Recognizer(Library.Specifications);
 
+        private HashSet<(string Set, string Property)>? _conditions;
+
+        /// <summary>
+        /// Properties some specification applies by (<c>Info_Group.Sistema_Construtivo = 'Alvenaria'</c>), built once per
+        /// context (Neon OPT-01: built again for every element read in Fill In Parameters).
+        /// </summary>
+        public HashSet<(string Set, string Property)> Conditions => _conditions ??= new HashSet<(string, string)>(Library.Specifications
+            .SelectMany(s => s.Applicability.Facets.OfType<PropertyFacet>())
+            .Where(p => p.PropertySet is SimpleValue && p.BaseName is SimpleValue)
+            .Select(p => (((SimpleValue)p.PropertySet).Text, ((SimpleValue)p.BaseName).Text)));
+
         public static InstalledParameters Installed => InstalledParameters.Current;
 
         private PluginContext(ProjectProfile profile, ProfileStatus status, IdsLibrary library, IfcSchemaVersion schema,

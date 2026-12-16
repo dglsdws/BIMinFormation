@@ -64,6 +64,7 @@ namespace BIMinFormation.Revit.UI
             Func<string, bool> asksLinks)
         {
             UiKit.Setup(this, Tr.T("BIMinFormation — Exportar IFC"), new Size(760, 580));
+            Disposed += (s, e) => _pathTip.Dispose(); // Neon R10-04
             StartPosition = FormStartPosition.CenterParent;
             MinimizeBox = false;
 
@@ -71,9 +72,13 @@ namespace BIMinFormation.Revit.UI
             _schema.SelectedIndex = Math.Max(0, Array.IndexOf(Schemas, schema ?? ""));
             _view.Items.AddRange(new object[] { "Design Transfer View", "Reference View" });
             _view.SelectedIndex = referenceView ? 1 : 0;
-            // only IFC4 has the two views in the Revit exporter: IFC2X3 goes out in the Coordination View 2.0, IFC 4.3 in its
-            // only view (automatic may be IFC4, so the choice stays open there)
+            // IFC4 has the two views in the Revit exporter, and IFC 4.3 too in the 2027 one; IFC2X3 goes out in the Coordination
+            // View 2.0 (automatic may be IFC4, so the choice stays open there)
+#if REVIT2027
+            void ViewEnabled() => _view.Enabled = SchemaChoice is null or "IFC4" or "IFC4X3_ADD2";
+#else
             void ViewEnabled() => _view.Enabled = SchemaChoice is null or "IFC4";
+#endif
             _schema.SelectedIndexChanged += (s, e) => ViewEnabled();
             ViewEnabled();
             _clean.Text = CleanLabel;
@@ -113,8 +118,13 @@ namespace BIMinFormation.Revit.UI
 
             Row(Tr.T("Versão IFC:"), _schema);
             Note(Tr.T("Automático usa o esquema que os .ids pedem. A versão é a mesma das Configurações e vale para o projeto."));
+#if REVIT2027
+            Row(Tr.T("Vista:"), _view);
+            Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Vale para o IFC4 e o IFC 4.3; o IFC2X3 sai na Coordination View 2.0."));
+#else
             Row(Tr.T("Vista (IFC4):"), _view);
             Note(Tr.T("Reference View: geometria simplificada, para coordenação e consulta. Design Transfer View: geometria mais completa, para levar o modelo a outro programa. Aqui a escolha vale para o IFC4; IFC2X3 sai na Coordination View 2.0 e o IFC 4.3 na Design Transfer View."));
+#endif
             Row("", _clean);
 #if REVIT2027
             Note(Tr.T("Deixa no IFC só os Pset_ e Qto_ que as fichas pedem ou que estão preenchidos no modelo, sem os conjuntos internos do Revit, de material e de tabelas. A geometria e as informações obrigatórias ficam."));

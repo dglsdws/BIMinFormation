@@ -21,6 +21,7 @@ namespace BIMinFormation.Revit.UI
     internal sealed class SettingsForm : Form
     {
         private readonly ExporterCatalog _exporter;
+        private readonly ToolTip _tips = new ToolTip { AutoPopDelay = 20000 };
         // a single source (feedback of 09/12/2026): an .ids file or a folder read recursively
         private readonly TextBox _source = new TextBox { Dock = DockStyle.Fill };
         // files chosen one by one in a profile saved before the single source: kept while the source is not changed
@@ -135,7 +136,9 @@ namespace BIMinFormation.Revit.UI
             Row(project, "", _onlyRequested);
             Row(project, "", _mapAll);
             Fill(project);
-            new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_onlyRequested, UiKit.Wrap(
+            // one tooltip for the window, disposed with it (Neon R10-04)
+            Disposed += (s, e) => _tips.Dispose();
+            _tips.SetToolTip(_onlyRequested, UiKit.Wrap(
                 Tr.T("Protocolos costumam pedir que o IFC não leve informação além da exigida. No Revit 2027 saem só os conjuntos e ")
                 + Tr.T("as propriedades padrão pedidos; no 2026 o exportador só liga ou desliga os conjuntos comuns inteiros: ")
                 + Tr.T("ficam desligados quando nenhuma ficha pede um Pset_ padrão. Os conjuntos das fichas (ex.: BIMPR) sempre saem.")
@@ -146,7 +149,7 @@ namespace BIMinFormation.Revit.UI
             Row(look, Tr.T("Tema:"), _theme);
             Row(look, "", _showNotExported);
             Fill(look);
-            new ToolTip { AutoPopDelay = 20000 }.SetToolTip(_showNotExported,
+            _tips.SetToolTip(_showNotExported,
                 UiKit.Wrap(Tr.T("Nas janelas Projeto, Elementos Espaciais e Elementos, mostra também os campos do esquema IFC que o exportador ")
                 + Tr.T("desta versão do Revit não escreve (só leitura). Sem esta opção, eles aparecem só quando um .ids os exige.")));
 
@@ -165,7 +168,7 @@ namespace BIMinFormation.Revit.UI
                 DialogResult = DialogResult.Cancel;
                 Close();
             }, 140);
-            new ToolTip().SetToolTip(propertySets, UiKit.Wrap(Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação.")));
+            _tips.SetToolTip(propertySets, UiKit.Wrap(Tr.T("Gera o arquivo de PropertySets das fichas em uso, com os avisos e as opções de exportação.")));
             Row(care, "PropertySets:", Note(Tr.T("Arquivo avulso, para exportar sem o botão Exportar IFC.")), propertySets);
             Fill(care);
 

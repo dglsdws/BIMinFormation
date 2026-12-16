@@ -3,8 +3,8 @@ using Autodesk.Revit.DB;
 namespace BIMinFormation.Revit
 {
     /// <summary>
-    /// Element id in both APIs: in 2023, <c>IntegerValue</c> (32 bits); from 2024 on, <c>Value</c> (64 bits;
-    /// <c>IntegerValue</c> becomes obsolete). The plugin always uses 64 bits.
+    /// Element id as 64 bits (<c>ElementId.Value</c>): kept as a short name used all over the plugin; it was the bridge to
+    /// the 32-bit <c>IntegerValue</c> of Revit 2023, no longer supported.
     /// </summary>
     internal static class RevitIds
     {

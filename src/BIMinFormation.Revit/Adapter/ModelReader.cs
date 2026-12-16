@@ -642,6 +642,43 @@ namespace BIMinFormation.Revit.Adapter
             return data;
         }
 
+        /// <summary>
+        /// The Revit native text parameter the exporter reads for a standard property (<see cref="ExporterBuiltIns"/>: FireRating
+        /// in "Classificação de incêndio", the room finishes, the manufacturer), where the plugin writes it instead of creating
+        /// <c>Pset_X.Prop</c>: a parameter of that name would hide the native one in the IFC and leave two values for one thing
+        /// (user decision of 15/12/2026). <c>null</c> when the element or its type already has <c>Pset_X.Prop</c> or
+        /// <c>Prop</c> (the exporter reads them first), or no writable native parameter. <paramref name="onType"/>: found on
+        /// the Revit type of an occurrence (FIRE_RATING of doors and walls is a type parameter).
+        /// </summary>
+        public static Parameter? NativeStandard(Element element, string propertySet, string property, out BuiltInParameter builtIn, out bool onType)
+        {
+            onType = false;
+            builtIn = BuiltInParameter.INVALID;
+            if (ExporterBuiltIns.For(propertySet, property) is not { } name || !Enum.TryParse(name, out builtIn)) return null;
+            var type = element is ElementType ? null : element.Document.GetElement(element.GetTypeId());
+            // a named parameter with a value wins, as the exporter reads it first; an empty one (installed by a template, or
+            // emptied) is passed over for the native one, as the exporter does and as CollectBuiltIns reads (Neon R10-01)
+            static bool Filled(Parameter? named) => named is { HasValue: true }
+                                                    && (named.StorageType != StorageType.String || !string.IsNullOrEmpty(named.AsString()));
+            foreach (var owner in new[] { element, type })
+            {
+                if (owner != null && (Filled(owner.LookupParameter(propertySet + "." + property)) || Filled(owner.LookupParameter(propertySet + "." + property + "[Type]"))
+                                      || Filled(owner.LookupParameter(property))))
+                    return null;
+            }
+
+            foreach (var owner in new[] { element, type })
+            {
+                if (owner?.get_Parameter(builtIn) is { StorageType: StorageType.String, IsReadOnly: false } parameter)
+                {
+                    onType = owner == type;
+                    return parameter;
+                }
+            }
+
+            return null;
+        }
+
         public ModelState Read(Document document, IfcSchemaVersion schema)
         {
             var session = new Session();
@@ -671,6 +708,25 @@ namespace BIMinFormation.Revit.Adapter
         /// </summary>
         public static Element? SiteElement(Document document)
         {
+            // several collectors, asked 4 to 6 times per refresh of the windows: once per change of the model (Neon OPT-04);
+            // not inside a transaction, where a change is only seen at the commit (DocumentChanged)
+            if (document.IsModifiable) return FindSiteElement(document);
+            // a document closed since is no longer valid: Equals on it throws (seen in the Revit suites)
+            if (_site is { } known && known.Document.IsValidObject && known.Document.Equals(document) && known.Generation == ModelCache.Generation
+                && (known.Element == null || known.Element.IsValidObject))
+            {
+                return known.Element;
+            }
+
+            var found = FindSiteElement(document);
+            _site = (document, ModelCache.Generation, found);
+            return found;
+        }
+
+        private static (Document Document, int Generation, Element? Element)? _site;
+
+        private static Element? FindSiteElement(Document document)
+        {
             if (SiteTopography(document) is { } topography) return topography;
             var candidates = new FilteredElementCollector(document).OfCategory(BuiltInCategory.OST_Site).WhereElementIsNotElementType().ToElements()
                 .Concat(new FilteredElementCollector(document).WhereElementIsNotElementType()
@@ -679,9 +735,13 @@ namespace BIMinFormation.Revit.Adapter
             var siteTypes = new FilteredElementCollector(document).WhereElementIsElementType()
                 .WherePasses(new ElementParameterFilter(ParameterFilterRuleFactory.CreateBeginsWithRule(
                     new ElementId(BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE_AS), "IfcSite"))).ToElementIds();
+            // by the type of any element, system families too (a floor or toposolid whose type is IfcSite): FamilyInstanceFilter
+            // only finds loadable families (Neon R10-02; SiteExporter.ShouldExportElementAsSite takes any element)
             foreach (var typeId in siteTypes)
             {
-                candidates = candidates.Concat(new FilteredElementCollector(document).WherePasses(new FamilyInstanceFilter(document, typeId)).ToElements());
+                candidates = candidates.Concat(new FilteredElementCollector(document).WhereElementIsNotElementType()
+                    .WherePasses(new ElementParameterFilter(ParameterFilterRuleFactory.CreateEqualsRule(new ElementId(BuiltInParameter.ELEM_TYPE_PARAM), typeId)))
+                    .ToElements());
             }
 
             return candidates.GroupBy(e => e.Id.IdValue()).Select(g => g.First()).OrderBy(e => e.Id.IdValue())
@@ -759,9 +819,15 @@ namespace BIMinFormation.Revit.Adapter
         /// (Revit gives one entity to a type in practice); the predefined type is the occurrence's. <paramref name="occurrences"/>
         /// are the states read and the id of the Revit type of each.
         /// </summary>
-        public List<ElementState> ReadTypes(Document document, IEnumerable<(ElementState State, long TypeId)> occurrences)
+        public List<ElementState> ReadTypes(Document document, IEnumerable<(ElementState State, long TypeId)> occurrences) =>
+            ReadTypes(document, occurrences, out _);
+
+        /// <summary>The type objects, with the Revit type of each state read (the model cache keeps them by type).</summary>
+        public List<ElementState> ReadTypes(Document document, IEnumerable<(ElementState State, long TypeId)> occurrences,
+            out Dictionary<ElementState, long> typeOf)
         {
             var states = new List<ElementState>();
+            typeOf = new Dictionary<ElementState, long>(ReferenceEqualityComparer.Instance);
             if (_schema == null) return states;
             var session = new Session();
             foreach (var group in occurrences.Where(o => o.TypeId > 0).GroupBy(o => o.TypeId))
@@ -769,7 +835,9 @@ namespace BIMinFormation.Revit.Adapter
                 var first = group.First().State;
                 string? typeEntity = _schema.TypeEntityOf(first.Entity);
                 if (typeEntity == null || !(document.GetElement(group.Key.ToElementId()) is ElementType type)) continue;
-                states.Add(ReadType(type, typeEntity, first, session));
+                var state = ReadType(type, typeEntity, first, session);
+                states.Add(state);
+                typeOf[state] = group.Key;
             }
 
             return states;
@@ -1315,7 +1383,8 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             Collect(own.All, PropertySource.Occurrence, sets);
-            CollectBuiltIns(element, PropertySource.Occurrence, sets);
+            CollectBuiltIns(element, PropertySource.Occurrence, sets, entity, predefined, true);
+            CollectIsExternal(element, sets, entity, predefined);
             watch.Stop();
             if (_mapping != null)
             {
@@ -1394,7 +1463,96 @@ namespace BIMinFormation.Revit.Adapter
         /// on the element as the exporter does (the type's go through <see cref="TypeData"/>). A set that does not apply to the
         /// entity is dropped later with the others.
         /// </summary>
-        private void CollectBuiltIns(Element element, PropertySource source, Dictionary<string, Dictionary<string, PropertyState>> sets)
+        private IReadOnlyList<string>? _isExternalSets;
+
+        /// <summary>
+        /// The <c>IsExternal</c> the exporter writes in an occurrence when no parameter gives it (IsExternalCalculator in every
+        /// standard set of the inventory): <see cref="IsExternalByExporter"/>, as a value of source <see cref="PropertySource.Exporter"/>
+        /// (user decision of 15/12/2026: show whether it goes out true or false). The sets that do not apply to the entity are
+        /// dropped later, like the others.
+        /// </summary>
+        /// <summary>The sets of <see cref="_isExternalSets"/> the exporter writes for one entity and predefined type, per pair.</summary>
+        private readonly Dictionary<(string?, string?), List<string>> _isExternalFor = new Dictionary<(string?, string?), List<string>>();
+
+        private void CollectIsExternal(Element element, Dictionary<string, Dictionary<string, PropertyState>> sets, string? entity, string? predefined)
+        {
+            if (_schema == null || element is ElementType) return;
+            if (_isExternalSets == null)
+            {
+                var map = ExporterMap.For(RuntimeExporter.Current.Year);
+                _isExternalSets = _schema.PropertySets.Where(s => s.Name.StartsWith("Pset_", StringComparison.Ordinal) && s.Property("IsExternal") != null
+                                                                  && map?.Property(_schema, s.Name, "IsExternal")?.Calculator == "IsExternalCalculator")
+                    .Select(s => s.Name).ToList();
+            }
+
+            // only the sets of the entity (Neon OPT-02: one set per Pset_*Common with IsExternal was made for every element and
+            // dropped by PsetApplies afterwards)
+            if (!_isExternalFor.TryGetValue((entity, predefined), out var forEntity))
+            {
+                var schema = _schema;
+                forEntity = _isExternalSets.Where(s => PsetApplies(schema, s, entity, predefined)).ToList();
+                _isExternalFor[(entity, predefined)] = forEntity;
+            }
+
+            if (forEntity.Count == 0) return;
+            bool? external = null;
+            foreach (string set in forEntity)
+            {
+                if (sets.TryGetValue(set, out var existing) && existing.TryGetValue("IsExternal", out var known) && known.Values.Count > 0) continue;
+                external ??= IsExternalByExporter(element);
+                if (external == null) return;
+                if (!sets.TryGetValue(set, out var properties))
+                {
+                    properties = new Dictionary<string, PropertyState>(StringComparer.Ordinal);
+                    sets[set] = properties;
+                }
+
+                properties["IsExternal"] = new PropertyState("IsExternal", PropertyKind.Single, "IFCBOOLEAN", new[] { StateValue.Of(external.Value) },
+                    PropertySource.Exporter);
+            }
+        }
+
+        /// <summary>
+        /// CategoryUtil.IsElementExternal of revit-ifc (Release_26 and Release_27, the same rule): a Yes/No parameter
+        /// <c>IsExternal</c> on the element or its type; else the FUNCTION_PARAM of the type, external unless Interior (Foundation,
+        /// Retaining, Soffit and Core-shaft too); else roofs and mass exterior walls external, mass interior walls internal; a
+        /// family instance as its host (or the element of its host face); else internal. <c>null</c> for a type.
+        /// </summary>
+        public static bool? IsExternalByExporter(Element element, int depth = 0)
+        {
+            if (element == null || element is ElementType || depth > 8) return null;
+            var type = element.Document.GetElement(element.GetTypeId());
+            foreach (var owner in new[] { element, type })
+            {
+                if (owner?.LookupParameter("IsExternal") is { StorageType: StorageType.Integer, HasValue: true } yesNo) return yesNo.AsInteger() != 0;
+            }
+
+            if (type?.get_Parameter(BuiltInParameter.FUNCTION_PARAM) is { StorageType: StorageType.Integer } function)
+                return function.AsInteger() != (int)WallFunction.Interior;
+            long category = element.Category?.Id.IdValue() ?? 0;
+            if (category == (long)BuiltInCategory.OST_Roofs || category == (long)BuiltInCategory.OST_MassExteriorWall) return true;
+            if (category == (long)BuiltInCategory.OST_MassInteriorWall) return false;
+            if (element is FamilyInstance instance)
+            {
+                var host = instance.Host;
+                if (host == null && instance.HostFace is { } face) host = element.Document.GetElement(face);
+                if (host != null) return IsExternalByExporter(host, depth + 1) ?? false;
+            }
+
+            return false;
+        }
+
+        /// <summary>The pairs of <see cref="_builtIns"/> whose set the exporter writes for one entity and predefined type.</summary>
+        private readonly Dictionary<(string?, string?), List<(string Set, string Property, BuiltInParameter BuiltIn)>> _builtInsFor =
+            new Dictionary<(string?, string?), List<(string, string, BuiltInParameter)>>();
+
+        /// <summary>
+        /// The native parameters the exporter reads for standard properties (<see cref="ExporterBuiltIns"/>). With
+        /// <paramref name="byEntity"/> (an occurrence, whose entity is known), only the standard sets of the entity (Neon
+        /// OPT-02); a type is read once for all its occurrences, so all of them.
+        /// </summary>
+        private void CollectBuiltIns(Element element, PropertySource source, Dictionary<string, Dictionary<string, PropertyState>> sets,
+            string? entity = null, string? predefined = null, bool byEntity = false)
         {
             if (_schema == null) return;
             _builtIns ??= ExporterBuiltIns.All(_schema)
@@ -1402,19 +1560,39 @@ namespace BIMinFormation.Revit.Adapter
                 .Where(p => p.Parsed != BuiltInParameter.INVALID)
                 .Select(p => (p.Set, p.Property, p.Parsed))
                 .ToList();
-            var read = new Dictionary<BuiltInParameter, StateValue?>();
-            foreach (var (set, property, builtIn) in _builtIns)
+            var pairs = _builtIns;
+            if (byEntity)
             {
-                if (sets.TryGetValue(set, out var existing) && existing.TryGetValue(property, out var known) && known.Values.Count > 0) continue;
-                if (!read.TryGetValue(builtIn, out var value))
+                if (!_builtInsFor.TryGetValue((entity, predefined), out var forEntity))
                 {
-                    var parameter = element.get_Parameter(builtIn);
-                    value = parameter == null || !parameter.HasValue ? null : Value(parameter);
-                    // an empty text is not written (PropertyUtil.CreateLabelPropertyFromElement)
-                    if (value?.Text is { Length: 0 }) value = null;
-                    read[builtIn] = value;
+                    var schema = _schema;
+                    forEntity = _builtIns.Where(p => !p.Set.StartsWith("Pset_", StringComparison.Ordinal) || PsetApplies(schema, p.Set, entity, predefined)).ToList();
+                    _builtInsFor[(entity, predefined)] = forEntity;
                 }
 
+                pairs = forEntity;
+            }
+
+            var read = new Dictionary<BuiltInParameter, (StateValue? Value, bool FromType)>();
+            // the native parameter of the element or, for an occurrence, of its type (PropertyUtil reads the element or its
+            // symbol); an empty named parameter does not hide it (Neon R10-01: an emptied Pset_WallCommon.FireRating of the
+            // occurrence hid the "Classificação de incêndio" of the type, which the exporter writes)
+            var ownerType = byEntity && element is not ElementType ? element.Document.GetElement(element.GetTypeId()) : null;
+            foreach (var (set, property, builtIn) in pairs)
+            {
+                if (sets.TryGetValue(set, out var existing) && existing.TryGetValue(property, out var known) && known.Values.Any(v => !v.IsEmpty)) continue;
+                if (!read.TryGetValue(builtIn, out var found))
+                {
+                    var own = element.get_Parameter(builtIn);
+                    var parameter = own ?? ownerType?.get_Parameter(builtIn);
+                    var read1 = parameter == null || !parameter.HasValue ? null : Value(parameter);
+                    // an empty text is not written (PropertyUtil.CreateLabelPropertyFromElement)
+                    if (read1?.Text is { Length: 0 }) read1 = null;
+                    found = (read1, own == null && parameter != null);
+                    read[builtIn] = found;
+                }
+
+                var value = found.Value;
                 if (value == null) continue;
                 if (!sets.TryGetValue(set, out var properties))
                 {
@@ -1423,7 +1601,7 @@ namespace BIMinFormation.Revit.Adapter
                 }
 
                 string? dataType = _dataTypeOf(set, property) ?? _schema.PropertySet(set)?.Property(property)?.DataType;
-                properties[property] = new PropertyState(property, PropertyKind.Single, dataType, new[] { value }, source);
+                properties[property] = new PropertyState(property, PropertyKind.Single, dataType, new[] { value }, found.FromType ? PropertySource.Type : source);
             }
         }
 
@@ -1615,10 +1793,6 @@ namespace BIMinFormation.Revit.Adapter
         }
 
         /// <summary>
-        /// What the exporter writes when the parameters of the path are empty (option <c>fallback</c> of the paths file):
-        /// a Revit field, the element name, another attribute or a fixed text; <c>null</c> = nothing.
-        /// </summary>
-        /// <summary>
         /// The value of the Project Information parameters a site element path reads first (<see cref="AttributePath.ProjectParameters"/>:
         /// SiteName…, which win over the element's); <c>null</c> when empty or not a site element path.
         /// </summary>
@@ -1626,6 +1800,10 @@ namespace BIMinFormation.Revit.Adapter
             path.ProjectParameters.Count == 0 || element.Document.ProjectInformation is not { } info ? null
                 : path.ProjectParameters.Select(p => PathText(info.LookupParameter(p), path)).FirstOrDefault(v => v != null);
 
+        /// <summary>
+        /// What the exporter writes when the parameters of the path are empty (option <c>fallback</c> of the paths file):
+        /// a Revit field, the element name, another attribute or a fixed text; <c>null</c> = nothing.
+        /// </summary>
         public static string? Fallback(Element element, AttributePath path, Func<string, string?>? attribute = null)
         {
             string? fallback = path.Fallback;

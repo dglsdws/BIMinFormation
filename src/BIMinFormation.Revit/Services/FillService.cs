@@ -137,7 +137,10 @@ namespace BIMinFormation.Revit.Services
                                        && Requirement.Cardinality != FacetCardinality.Prohibited && ExporterFits;
 
         private bool ExporterFits =>
-            FillCell.Evaluate(Requirement, Origin.Origin, StateValue.Of(ExporterWrites!), null, DataType, Choices, Positive).Status == CellStatus.Ok;
+            FillCell.Evaluate(Requirement, Origin.Origin, ExporterWritesValue ?? StateValue.Of(ExporterWrites!), null, DataType, Choices, Positive).Status == CellStatus.Ok;
+
+        /// <summary>The typed value of <see cref="ExporterWrites"/> when it is not a text (the IsExternal the exporter calculates).</summary>
+        public StateValue? ExporterWritesValue { get; set; }
 
         /// <summary>
         /// The element is in a model group and the parameter cannot vary by group instance (length, angle, number, integer,
@@ -202,8 +205,10 @@ namespace BIMinFormation.Revit.Services
                 : ExporterWrites != null && Typed == null && (ModelValue == null || ModelValue.IsEmpty)
                   && Requirement.Cardinality != FacetCardinality.Prohibited
                 ? (ExporterFits
-                    ? new CellResult(CellStatus.Automatic, Tr.T("o exportador escreve: ") + ExporterWrites)
-                    : new CellResult(CellStatus.Pending, Tr.T("o exportador escreve ") + ExporterWrites + Tr.T(", fora do que a ficha pede: informe o valor")))
+                    ? new CellResult(CellStatus.Automatic, Tr.T("o exportador escreve: ") + LogicalText.Shown(ExporterWrites))
+                    // in a model group the value cannot be written here: the reason of the group instead of "informe o valor"
+                    : new CellResult(CellStatus.Pending, Tr.T("o exportador escreve ") + LogicalText.Shown(ExporterWrites)
+                        + (GroupLocked != null ? Tr.T(", fora do que a ficha pede; ") + GroupLocked : Tr.T(", fora do que a ficha pede: informe o valor"))))
                 : GroupLocked != null && Conflict == null && !Linked && (ModelValue == null || ModelValue.IsEmpty)
                 ? new CellResult(Requirement.Cardinality == FacetCardinality.Optional ? CellStatus.Optional : CellStatus.Pending, GroupLocked)
                 : GroupLocked != null && Conflict == null && !Linked
@@ -375,14 +380,12 @@ namespace BIMinFormation.Revit.Services
         /// <summary>Properties some specification applies by (<c>Info_Group.Sistema_Construtivo = 'Alvenaria'</c>).</summary>
         public HashSet<(string Set, string Property)> Conditions { get; }
 
-        public FillSnapshot(ModelState model, IReadOnlyList<Specification> specifications)
+        /// <summary>The recognizer and the conditions of the context, built once per context (Neon OPT-01).</summary>
+        public FillSnapshot(ModelState model, PluginContext context)
         {
             Model = model;
-            Recognizer = new Recognizer(specifications);
-            Conditions = new HashSet<(string, string)>(specifications
-                .SelectMany(s => s.Applicability.Facets.OfType<PropertyFacet>())
-                .Where(p => p.PropertySet is SimpleValue && p.BaseName is SimpleValue)
-                .Select(p => (((SimpleValue)p.PropertySet).Text, ((SimpleValue)p.BaseName).Text)));
+            Recognizer = context.Recognizer;
+            Conditions = context.Conditions;
         }
 
         public bool IsCondition(FillCellModel cell) =>
@@ -421,7 +424,7 @@ namespace BIMinFormation.Revit.Services
         public static List<FillElementRow> BuildRows(Document document, PluginContext context)
         {
             var model = ModelCache.Read(document, context);
-            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var snapshot = new FillSnapshot(model, context);
             var recognizer = snapshot.Recognizer;
             var rows = new List<FillElementRow>();
             int order = 0;
@@ -472,7 +475,7 @@ namespace BIMinFormation.Revit.Services
         /// </summary>
         public static FillElementRow? BuildProjectLevelRow(Document document, PluginContext context, string suffix)
         {
-            var snapshot = new FillSnapshot(ModelCache.Read(document, context), context.Library.Specifications);
+            var snapshot = new FillSnapshot(ModelCache.Read(document, context), context);
             var rows = new List<FillElementRow>();
             AddProjectLevel(document, context, snapshot, rows, 0, suffix, true);
             return rows.FirstOrDefault();
@@ -487,7 +490,7 @@ namespace BIMinFormation.Revit.Services
             var model = ModelCache.Read(document, context);
             var state = model.Find(element.Id.IdValue().ToString());
             if (state == null) return null;
-            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var snapshot = new FillSnapshot(model, context);
             var recognition = snapshot.Recognizer.Recognize(state, model);
             var row = new FillElementRow
             {
@@ -513,14 +516,14 @@ namespace BIMinFormation.Revit.Services
             var model = ModelCache.Read(document, context);
             var state = model.Find(type.Id.IdValue() + ModelReader.TypeSuffix);
             if (state == null) return null;
-            return TypeRow(model, new FillSnapshot(model, context.Library.Specifications), type, state, context);
+            return TypeRow(model, new FillSnapshot(model, context), type, state, context);
         }
 
         /// <summary>The rows of every type object of the model, in one pass (the situation of the type nodes of the Elements).</summary>
         public static List<FillElementRow> BuildTypeRows(Document document, PluginContext context)
         {
             var model = ModelCache.Read(document, context);
-            var snapshot = new FillSnapshot(model, context.Library.Specifications);
+            var snapshot = new FillSnapshot(model, context);
             var rows = new List<FillElementRow>();
             foreach (var state in model.Elements.Where(e => ModelReader.IsTypeState(e.Id)))
             {
@@ -742,8 +745,16 @@ namespace BIMinFormation.Revit.Services
 
                 if (requirement.Kind == FacetKind.Property)
                 {
-                    cell.ModelValue = state.PropertySets.FirstOrDefault(p => p.Name == requirement.PropertySet)
-                        ?.Properties.FirstOrDefault(p => p.Name == requirement.Name)?.Values.FirstOrDefault(v => !v.IsEmpty);
+                    var modelProperty = state.PropertySets.FirstOrDefault(p => p.Name == requirement.PropertySet)
+                        ?.Properties.FirstOrDefault(p => p.Name == requirement.Name);
+                    cell.ModelValue = modelProperty?.Values.FirstOrDefault(v => !v.IsEmpty);
+                    if (modelProperty?.Source == PropertySource.Exporter && cell.ModelValue != null)
+                    {
+                        // not in the model: what the exporter calculates (IsExternal), shown as what it writes, like Name and Tag
+                        cell.ExporterWritesValue = cell.ModelValue;
+                        cell.ExporterWrites = cell.ModelValue.ToString();
+                        cell.ModelValue = null;
+                    }
                     // the type object of a Revit type (plan, I.17 lot T): its parameters are type parameters, written on the type itself
                     cell.OnType = element is ElementType || context.Profile.IsTypeProperty(requirement.PropertySet!, requirement.Name!);
                     cell.Positive = IfcDataTypes.IsPositiveMeasure(requirement.DataType)
@@ -789,12 +800,23 @@ namespace BIMinFormation.Revit.Services
                         cell.Parameter = requirement.PropertySet + "." + requirement.Name + (cell.OnType ? "[Type]" : "");
                         if (origin.Origin == ValueOrigin.StandardParameter)
                         {
-                            cell.CalculatedBy = ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!, context.SchemaCatalog, context.Exporter);
+                            cell.CalculatedBy = cell.ExporterWrites != null ? null
+                                : ValueOrigins.CalculatedStandard(requirement.PropertySet!, requirement.Name!, context.SchemaCatalog, context.Exporter);
                             // a link (I.10 F3) is copied to the standard parameter the exporter reads (I.14 R3-03: it was
                             // saved in the profile and never read)
                             cell.AcceptsLink = true;
                             cell.Link = context.Profile.Link(requirement.PropertySet!, requirement.Name!, state.Entity, requirement.Sources.Select(s => s.Name));
                             if (cell.Link != null && !cell.Link.IsDerived) cell.CopyFrom = cell.Link.Parameter;
+                            // the native parameter the exporter reads (FireRating in "Classificação de incêndio"…): written there
+                            // not a native one of the type for a link read per occurrence (instance parameter, material, weight):
+                            // each occurrence would overwrite the type of all (Neon R10-03)
+                            if (ModelReader.NativeStandard(element, requirement.PropertySet!, requirement.Name!, out var native, out bool nativeOnType) is { } nativeParameter
+                                && !(nativeOnType && element is not ElementType && cell.Link != null && !LinkOnType(element, cell.Link)))
+                            {
+                                cell.BuiltIn = native;
+                                cell.OnType = nativeOnType || element is ElementType;
+                                cell.Parameter = nativeParameter.Definition.Name;
+                            }
                         }
 
                         if (origin.Origin == ValueOrigin.ExporterQuantity)
@@ -1039,6 +1061,18 @@ namespace BIMinFormation.Revit.Services
         /// Value of the linked Revit parameter as the exporter would write it (text formatted as Revit shows it; numbers in IFC
         /// units), looked up like the exporter: by name on the instance and then on the type, or by the built-in identity.
         /// </summary>
+        /// <summary>The source of a link is a parameter of the type (the same for every occurrence); a derived link never is.</summary>
+        internal static bool LinkOnType(Element element, BIMinFormation.Core.Profile.ParameterMapping link)
+        {
+            if (link.IsDerived) return false;
+            var type = element.Document.GetElement(element.GetTypeId()) as ElementType;
+            if (type == null) return false;
+            var parameter = RevitLinks.Find(element, type, link.Parameter) ?? ModelReader.Lookup(element, link.Parameter)
+                            ?? (link.BuiltIn != null && Enum.TryParse(link.BuiltIn, out BuiltInParameter builtIn)
+                                ? element.get_Parameter(builtIn) ?? type.get_Parameter(builtIn) : null);
+            return parameter != null && parameter.Element?.Id == type.Id;
+        }
+
         internal static string? LinkedValue(Element element, BIMinFormation.Core.Profile.ParameterMapping link, string? dataType)
         {
             var type = element.Document.GetElement(element.GetTypeId()) as ElementType;

@@ -34,7 +34,24 @@ namespace BIMinFormation.Revit.Adapter
             /// <summary>The last model read, and whether the document changed since (any transaction).</summary>
             public ModelState? Last;
             public bool Stale = true;
+
+            /// <summary>The context of the last read: unchanged and nothing changed in the document, the same model (OPT-04).</summary>
+            public PluginContext? Context;
+
+            /// <summary>
+            /// Type objects of the last read by Revit type, and the types to read again (a type changed, or an occurrence of
+            /// it): editing one wall no longer reads every type of the model again (Neon OPT-04).
+            /// </summary>
+            public readonly Dictionary<long, ElementState?> Types = new Dictionary<long, ElementState?>();
+            public readonly HashSet<long> DirtyTypes = new HashSet<long>();
+
+            /// <summary>The systems of the last read, read again only when a system was added, changed or deleted.</summary>
+            public List<ElementState>? Systems;
+            public readonly HashSet<long> SystemIds = new HashSet<long>();
         }
+
+        /// <summary>Changes seen in any document: a value computed from the model stays valid while it is the same (SiteElement).</summary>
+        internal static int Generation { get; private set; }
 
         private static readonly List<Entry> Entries = new List<Entry>();
 
@@ -51,6 +68,7 @@ namespace BIMinFormation.Revit.Adapter
 
         private static void OnChanged(object? sender, DocumentChangedEventArgs e)
         {
+            Generation++;
             var entry = Find(e.GetDocument());
             if (entry == null) return;
             entry.Stale = true;
@@ -65,19 +83,37 @@ namespace BIMinFormation.Revit.Adapter
                 return;
             }
 
-            foreach (var id in e.GetAddedElementIds()) entry.Dirty.Add(id.IdValue());
+            foreach (var id in e.GetAddedElementIds())
+            {
+                entry.Dirty.Add(id.IdValue());
+                var added = document.GetElement(id);
+                if (added is MEPSystem) entry.Systems = null;
+                MarkPhysical(entry, document, added);
+            }
+
             foreach (var id in e.GetDeletedElementIds())
             {
-                entry.States.Remove(id.IdValue());
-                entry.TypeOf.Remove(id.IdValue());
+                long deleted = id.IdValue();
+                if (entry.TypeOf.TryGetValue(deleted, out long deletedType)) entry.DirtyTypes.Add(deletedType);
+                entry.States.Remove(deleted);
+                entry.TypeOf.Remove(deleted);
+                entry.Types.Remove(deleted);
+                if (entry.SystemIds.Contains(deleted)) entry.Systems = null;
             }
 
             var changedTypes = new HashSet<long>();
             foreach (var id in e.GetModifiedElementIds())
             {
                 entry.Dirty.Add(id.IdValue());
-                if (document.GetElement(id) is ElementType) changedTypes.Add(id.IdValue());
+                var changed = document.GetElement(id);
+                if (changed is ElementType) changedTypes.Add(id.IdValue());
+                if (changed is MEPSystem) entry.Systems = null;
+                MarkPhysical(entry, document, changed);
+                // the occurrence may now have another type: the old one is read again too
+                if (entry.TypeOf.TryGetValue(id.IdValue(), out long oldType)) entry.DirtyTypes.Add(oldType);
             }
+
+            entry.DirtyTypes.UnionWith(changedTypes);
 
             if (changedTypes.Count > 0)
             {
@@ -85,11 +121,40 @@ namespace BIMinFormation.Revit.Adapter
             }
         }
 
+        /// <summary>
+        /// An analytical element changed (its Analyze As, for one): the physical element it belongs to is read again, because
+        /// the predefined type of a floor comes from it (BASESLAB, <see cref="ModelReader"/>). Before, the floor kept FLOOR
+        /// until it changed itself (PLANO.md I.20, known limit).
+        /// </summary>
+        private static void MarkPhysical(Entry entry, Document document, Element? element)
+        {
+            if (element is not Autodesk.Revit.DB.Structure.AnalyticalElement) return;
+            try
+            {
+                var manager = Autodesk.Revit.DB.Structure.AnalyticalToPhysicalAssociationManager.GetAnalyticalToPhysicalAssociationManager(document);
+                var physical = manager?.GetAssociatedElementId(element.Id);
+                if (physical != null && physical != ElementId.InvalidElementId) entry.Dirty.Add(physical.IdValue());
+            }
+            catch (Exception ex)
+            {
+                Log.Info("Model cache: physical element of analytical " + element.Id.IdValue() + ": " + ex.Message);
+            }
+        }
+
         /// <summary>The model as the IFC will see it, reading again only what changed since the last read of this document.</summary>
         public static ModelState Read(Document document, PluginContext context)
         {
+            // the same context and no change in the document since: the same model, without serializing the profile (Neon
+            // OPT-04). A profile saved changes the document (extensible storage), so it never hides behind this
+            var known = Find(document);
+            if (known is { AllDirty: false, Stale: false, Last: not null } && ReferenceEquals(known.Context, context))
+            {
+                LastReadCount = 0;
+                return known.Last;
+            }
+
             string key = context.Profile.ToJson() + "|" + context.Schema + "|" + context.Format;
-            var entry = Find(document);
+            var entry = known;
             if (entry == null)
             {
                 entry = new Entry { Document = document };
@@ -102,6 +167,15 @@ namespace BIMinFormation.Revit.Adapter
                 entry.Library = context.Library;
                 entry.AllDirty = true;
             }
+
+            // the reader belongs to the context: another context reads the types and systems again with its own
+            if (!ReferenceEquals(entry.Context, context))
+            {
+                entry.Types.Clear();
+                entry.Systems = null;
+            }
+
+            entry.Context = context;
 
             // nothing changed in the document since the last read: the same model (report of 10/12/2026: every element shown in
             // the Elements window went through the whole model again, several times)
@@ -119,6 +193,8 @@ namespace BIMinFormation.Revit.Adapter
             {
                 entry.States.Clear();
                 entry.TypeOf.Clear();
+                entry.Types.Clear();
+                entry.Systems = null;
             }
 
             var read = context.Reader.Read(toRead);
@@ -126,7 +202,9 @@ namespace BIMinFormation.Revit.Adapter
             {
                 long id = toRead[i].Id.IdValue();
                 entry.States[id] = read[i];
-                entry.TypeOf[id] = toRead[i].GetTypeId().IdValue();
+                long typeId = toRead[i].GetTypeId().IdValue();
+                entry.TypeOf[id] = typeId;
+                entry.DirtyTypes.Add(typeId);
             }
 
             entry.Dirty.Clear();
@@ -147,9 +225,29 @@ namespace BIMinFormation.Revit.Adapter
             var occurrences = elements.Where(e => !ModelReader.IsPlainRun(e))
                 .Select(e => (State: entry.States[e.Id.IdValue()], TypeId: entry.TypeOf.TryGetValue(e.Id.IdValue(), out long typeId) ? typeId : 0L))
                 .ToList();
+            // only the types changed or with an occurrence read again (Neon OPT-04); the rest as in the last read
+            var groups = occurrences.Where(o => o.TypeId > 0).GroupBy(o => o.TypeId).ToList();
+            var toType = groups.Where(g => !entry.Types.ContainsKey(g.Key) || entry.DirtyTypes.Contains(g.Key)).SelectMany(g => g).ToList();
+            foreach (var group in toType.GroupBy(o => o.TypeId)) entry.Types[group.Key] = null;
+            foreach (var state in context.Reader.ReadTypes(document, toType, out var readTypes))
+            {
+                entry.Types[readTypes[state]] = state;
+            }
+
+            var present2 = new HashSet<long>(groups.Select(g => g.Key));
+            foreach (long gone in entry.Types.Keys.Where(k => !present2.Contains(k)).ToList()) entry.Types.Remove(gone);
+            entry.DirtyTypes.Clear();
+            if (entry.Systems == null)
+            {
+                entry.Systems = context.Reader.ReadSystems(document);
+                entry.SystemIds.Clear();
+                entry.SystemIds.UnionWith(new FilteredElementCollector(document).OfClass(typeof(MEPSystem)).ToElementIds().Select(i => i.IdValue()));
+            }
+
             entry.Last = new ModelState(context.Schema, elements.Select(e => entry.States[e.Id.IdValue()])
-                .Concat(context.Reader.ReadProjectLevel(document)).Concat(context.Reader.ReadTypes(document, occurrences)).ToList(),
-                context.Reader.ReadSystems(document));
+                .Concat(context.Reader.ReadProjectLevel(document))
+                .Concat(groups.Select(g => entry.Types[g.Key]).Where(s => s != null).Cast<ElementState>()).ToList(),
+                entry.Systems);
             entry.Stale = false;
             return entry.Last;
         }

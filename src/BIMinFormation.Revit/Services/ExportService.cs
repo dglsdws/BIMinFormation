@@ -215,7 +215,7 @@ namespace BIMinFormation.Revit.Services
                 // a specification that asks for Pset_Address is filled in Fill In Parameters: the plugin does not touch it
                 bool asked = specifications.Any(s => s.Requirements.Facets.Concat(s.Applicability.Facets).OfType<Ids.PropertyFacet>()
                     .Any(p => p.PropertySet is Ids.SimpleValue set && set.Text == "Pset_Address"));
-                if (setup.IfcVersion == "IFC4x3" && !asked && CopyAddress(document, Parameters(context))) setup.AlsoRequest("Pset_Address", "AddressLines");
+                if (setup.IfcVersion is "IFC4x3" or "IFC4x3RV" && !asked && CopyAddress(document, Parameters(context))) setup.AlsoRequest("Pset_Address", "AddressLines");
                 ExportConfiguration.Save(document, setup, Adapter.Revit2027Export.SaveParameterTemplate(document, setup));
 #else
                 ExportConfiguration.Save(document, setup);
