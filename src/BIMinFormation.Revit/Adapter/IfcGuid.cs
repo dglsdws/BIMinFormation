@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Autodesk.Revit.DB;
 
 namespace BIMinFormation.Revit.Adapter
@@ -11,7 +12,20 @@ namespace BIMinFormation.Revit.Adapter
     {
         private const string Chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 
-        public static string For(Element element) => Compress(ExportUtils.GetExportId(element.Document, element.Id));
+        /// <remarks>
+        /// The IfcGUID parameter, when it has a valid GlobalId, is the one the exporter writes (revit-ifc GUIDUtil: the
+        /// parameter override): measured in the Snowdon Towers HVAC sample in 2027 on 19/12/2026, 14 ducts with a stored
+        /// IfcGUID came out with it and were taken as absent from the IFC.
+        /// </remarks>
+        public static string For(Element element)
+        {
+            string? stored = element.get_Parameter(element is ElementType ? BuiltInParameter.IFC_TYPE_GUID : BuiltInParameter.IFC_GUID)?.AsString();
+            return IsValid(stored) ? stored! : Compress(ExportUtils.GetExportId(element.Document, element.Id));
+        }
+
+        /// <summary>A GlobalId in IFC base 64: 22 characters, the first 0 to 3.</summary>
+        public static bool IsValid(string? text) =>
+            text != null && text.Length == 22 && text[0] >= '0' && text[0] <= '3' && text.All(c => Chars.IndexOf(c) >= 0);
 
         public static string Compress(Guid guid)
         {

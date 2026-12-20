@@ -44,6 +44,15 @@ namespace BIMinFormation.Revit.Services
                 result[id] = Count(row);
             }
 
+            // the storeys: levels are not model elements (the rows above leave them out), but the Spatial tree marks them
+            // (third-party .ids test of 19/12/2026: NL storey Name out of the pattern failed in the pre-validation and the
+            // tree showed nothing pending)
+            foreach (var storey in ModelReader.Storeys(document, ModelReader.ModelElements(document)))
+            {
+                var row = FillService.BuildRow(document, context, storey);
+                if (row != null && !Empty(row)) result[storey.Id.IdValue()] = Count(row);
+            }
+
             return result;
         }
 

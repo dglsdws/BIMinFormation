@@ -30,6 +30,12 @@ namespace BIMinFormation.Revit.Adapter
         public string? GetString(string key) =>
             _values.TryGetPropertyValue(key, out var node) && node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
+        /// <summary>The value as text: a string as it is, a number as written (<c>ActivePhaseId</c>: -1).</summary>
+        public string? GetText(string key) =>
+            _values.TryGetPropertyValue(key, out var node) && node is JsonValue value
+                ? value.TryGetValue(out string? text) ? text : value.ToJsonString()
+                : null;
+
         public void Set(string key, string value) => _values[key] = value;
 
         public void Set(string key, bool value) => _values[key] = value;

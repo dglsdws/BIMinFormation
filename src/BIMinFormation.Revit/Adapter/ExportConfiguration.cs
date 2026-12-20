@@ -52,6 +52,77 @@ namespace BIMinFormation.Revit.Adapter
             return builder.Finish();
         }
 
+        /// <summary>
+        /// The phase the exporter writes, as revit-ifc ExportOptionsCache does: the phase of the view when exporting only the
+        /// elements visible in it, otherwise the ActivePhaseId of the plugin configuration, otherwise the last phase of the
+        /// project (measured in Revit 2027 with the Snowdon Towers sample: ActivePhaseId -1, the rooms of New Construction
+        /// left out of the IFC, Retail Space 108 being the last phase). <c>null</c> without phases.
+        /// </summary>
+        internal static ElementId? ExportPhase(Document document)
+        {
+            var configuration = Plugin(document);
+            if (configuration != null && configuration.GetBool("VisibleElementsOfCurrentView")
+                && document.ActiveView?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId() is { } viewPhase
+                && document.GetElement(viewPhase) is Phase ofView)
+            {
+                return ofView.Id;
+            }
+
+            if (configuration?.GetText("ActivePhaseId") is string text && long.TryParse(text, out long id) && id > 0
+                && document.GetElement(new ElementId(id)) is Phase chosen)
+            {
+                return chosen.Id;
+            }
+
+            return document.Phases.Cast<Phase>().LastOrDefault()?.Id;
+        }
+
+        /// <summary>
+        /// Parts do not go out as elements of their own, as revit-ifc decides (ExportOptionsCache.ExportParts: only when
+        /// exporting the elements visible in a view that shows parts only; PartExporter.ExportStandalonePart and
+        /// ExportPartAsBuildingElement return otherwise). The structural exchange requirement keeps them: in the reference
+        /// views the exporter writes the parts of a host with layers (ExporterUtil.ShouldExportPartsForRV). Measured with the
+        /// Snowdon Towers sample in 2027: the parts of slab edges were evaluated by the plugin and absent from the IFC.
+        /// </summary>
+        internal static bool PartsLeftOut(Document document)
+        {
+            var configuration = Plugin(document);
+            if (configuration?.GetText("ExchangeRequirement") == "2") return false; // KnownERNames.Structural
+            return !(configuration != null && configuration.GetBool("VisibleElementsOfCurrentView")
+                     && document.ActiveView is { } view && view.PartsVisibility == PartsVisibility.ShowPartsOnly);
+        }
+
+        /// <summary>
+        /// Doors and windows with no volume do not go out (revit-ifc FamilyInstanceExporter.CreateTypeEntityHandle: no 3D, no
+        /// 2D, no bounding box and no parts, in the Coordination View 2.0 group of OptionsUtil.ExportAsCoordinationView2 or
+        /// the IFC4 Reference View; neither the type nor the instance is created). The 2D comes only with "Export 2D plan
+        /// view elements". In the other versions they go out from their opening. Measured with the Snowdon Towers sample in
+        /// 2027, IFC2x3 CV2.0: 47 Door-Opening and Schematic Opening Cut evaluated by the plugin and absent from the IFC.
+        /// Before the plugin configuration exists (first Check in IFC or Export), the version it will be made with: the
+        /// target schema of the project profile (IFC2x3 → CV2.0, IFC4 → the Reference View when chosen), without 2D or
+        /// bounding box (the template of <see cref="Save"/>).
+        /// </summary>
+        internal static bool BodilessOpeningsLeftOut(Document document)
+        {
+            var configuration = Plugin(document);
+            if (configuration == null)
+            {
+                var profile = ProfileStorage.Load(document);
+                var schema = profile?.Schema;
+                return schema == BIMinFormation.Ids.IfcSchemaVersion.Ifc2X3
+                       || (schema == BIMinFormation.Ids.IfcSchemaVersion.Ifc4 && profile!.ReferenceView);
+            }
+
+            if (configuration.GetBool("Export2DElements") || configuration.GetBool("ExportBoundingBox")) return false;
+            if (!int.TryParse(configuration.GetText("IFCVersion"), out int version)) return false;
+            var ifc = (IFCVersion)version;
+            return ifc == IFCVersion.IFC2x3CV2 || ifc == IFCVersion.IFC4 || ifc == IFCVersion.IFC2x3FM
+                   || ifc == IFCVersion.IFC2x3BFM || ifc == IFCVersion.IFCBCA || ifc == IFCVersion.IFC4RV || ifc == IFCVersion.IFCSG;
+        }
+
+        private static JsonMap? Plugin(Document document) =>
+            Saved(document).TryGetValue(BIMinFormation.Core.Mapping.ExportSetup.DefaultName, out string? json) ? JsonMap.Parse(json) : null;
+
         /// <summary>Configurations saved in the project (name → JSON).</summary>
         public static Dictionary<string, string> Saved(Document document)
         {

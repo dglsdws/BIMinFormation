@@ -273,6 +273,13 @@ namespace BIMinFormation.Revit.Services
                             existing = variant; // the exporter reads the "[Type]" variant of an override on a type too
                             name += "[Type]";
                         }
+                        else if (existing == null && target is ElementType && field.Source != FieldSource.Override)
+                        {
+                            // the exporter reads the "[Type]" variant on a type; a missing parameter is created as that variant,
+                            // bound to the type (an instance binding of the plain name never reaches the type: "o Revit não
+                            // aceitou o valor" writing Pset_WallCommon.Reference on a wall type, I.30)
+                            name += "[Type]";
+                        }
 
                         // the native parameter the exporter reads for this standard property (FireRating in "Classificação de
                         // incêndio"…): shown and written there, no Pset_X.Prop created (user decision of 15/12/2026)
@@ -378,12 +385,12 @@ namespace BIMinFormation.Revit.Services
                         string? notCalculated = ValueOrigins.NotCalculatedReason(field.PropertySet ?? "", field.Property ?? "", field.DataType);
                         item.Source = notCalculated != null ? Tr.T("não calculada pelo exportador") : Tr.T("calculada pelo exportador");
                         item.Note = item.Source;
+                        bool accepts = ValueOrigins.AcceptsQuantityValues(context.Exporter, field.PropertySet, field.Property);
                         item.ReadOnly = notCalculated != null
-                            ? ValueOrigins.AcceptsQuantityValues(context.Exporter)
+                            ? accepts
                                 ? notCalculated + Tr.T(" e não há parâmetro instalado para esta quantidade")
                                 : ValueOrigins.NoQuantityValues(context.Exporter)
-                            : Tr.T("calculada pelo exportador com 'Exportar quantidades base'")
-                              + (ValueOrigins.AcceptsQuantityValues(context.Exporter) ? "" : Tr.T("; um valor informado só sai exportando do Revit 2027"));
+                            : accepts ? Tr.T("calculada pelo exportador com 'Exportar quantidades base'") : ValueOrigins.CalculatedOnly(context.Exporter);
                         break;
                     case FieldSource.Requirement:
                         item.Source = cell?.Parameter ?? cell?.Origin.Detail ?? "";

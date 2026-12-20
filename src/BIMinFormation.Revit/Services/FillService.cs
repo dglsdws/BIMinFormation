@@ -892,7 +892,7 @@ namespace BIMinFormation.Revit.Services
                         if (origin.Origin == ValueOrigin.ExporterQuantity)
                         {
                             cell.NotWritten ??= context.DroppedWeight(state.Entity, requirement.PropertySet!, requirement.Name!);
-                            cell.QuantityValuesAccepted = ValueOrigins.AcceptsQuantityValues(context.Exporter);
+                            cell.QuantityValuesAccepted = ValueOrigins.AcceptsQuantityValues(context.Exporter, requirement.PropertySet, requirement.Name);
                             cell.ExporterCalculatesByRule = !ValueOrigins.NotCalculatedByExporter(requirement.Facets[0], context.SchemaCatalog);
                             cell.ExporterCalculates = cell.ExporterCalculatesByRule;
                             string? probed = ProbeService.Quantity(element.Document, state.GlobalId, requirement.PropertySet!, requirement.Name!, out bool exported,

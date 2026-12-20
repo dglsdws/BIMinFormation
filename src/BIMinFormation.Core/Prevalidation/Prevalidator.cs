@@ -299,7 +299,7 @@ namespace BIMinFormation.Core.Prevalidation
                 if (ValueOrigins.NotCalculatedByExporter(facet, schema))
                 {
                     return new RequirementCheck(facet, CheckStatus.Fail, label, Describe(failure) + "; "
-                        + (ValueOrigins.AcceptsQuantityValues(exporter)
+                        + (ValueOrigins.AcceptsQuantityValues(exporter, facet)
                             ? NotCalculatedText(facet, schema) + Tr.T(": vincule ou informe em Dados")
                             : ValueOrigins.NoQuantityValues(exporter)));
                 }

@@ -1,5 +1,5 @@
 # Inventário do exportador IFC do Revit 2026 (gerado por tools/exporter-map; não editar à mão)
-# Origem: Release_26.x.x cbcc933
+# Origem: revit-ifc IFC_v26.5.20.12 f47e5de584124c0fe192e073a1de871bf4429128 (IFC 26.5.20.12)
 # Formato: ver tools/exporter-map/Program.cs
 GENERIC	CreateInstance	
 ATTR	IfcWall	PredefinedType	arg:preDefinedType	!ExporterCacheManager.ExportOptionsCache.ExportAsOlderThanIFC4	CreateWall	Toolkit/IFCInstanceExporter.cs:1118
@@ -1450,11 +1450,11 @@ HELPER	SetBSplineSurfaceWithKnots	VMultiplicities	arg:vMultiplicities	-	-	Toolki
 HELPER	SetBSplineSurfaceWithKnots	UKnots	arg:uKnots	-	-	Toolkit/IFCInstanceExporter.cs:4648
 HELPER	SetBSplineSurfaceWithKnots	VKnots	arg:vKnots	-	-	Toolkit/IFCInstanceExporter.cs:4649
 HELPER	SetBSplineSurfaceWithKnots	KnotSpec	arg:knotSpec	-	-	Toolkit/IFCInstanceExporter.cs:4650
-LATE	Styles	expr:presStyleSet	presStyleHnd != null && !(styledByItemHandles == null || styledByItemHandles.Count == 0)	Exporter/BodyExporter.cs:546
-LATE	CoordList	expr:coordList	-	Exporter/BodyExporter.cs:2731
-LATE	Coordinates	expr:coordPointLists	-	Exporter/BodyExporter.cs:2734
-LATE	CoordIndex	expr:coordIdx	-	Exporter/BodyExporter.cs:2735
-LATE	PlacementRelTo	expr:roomPlacement	ExporterCacheManager.CeilingSpaceRelCache.ContainsKey(element.Id) && roomlist.Count == 1	Exporter/CeilingExporter.cs:216
+LATE	Styles	expr:presStyleSet	presStyleHnd != null && !(styledByItemHandles == null || styledByItemHandles.Count == 0)	Exporter/BodyExporter.cs:563
+LATE	CoordList	expr:coordList	-	Exporter/BodyExporter.cs:2795
+LATE	Coordinates	expr:coordPointLists	-	Exporter/BodyExporter.cs:2798
+LATE	CoordIndex	expr:coordIdx	-	Exporter/BodyExporter.cs:2799
+LATE	PlacementRelTo	expr:roomPlacement	ExporterCacheManager.CeilingSpaceRelCache.ContainsKey(element.Id) && roomlist.Count == 1	Exporter/CeilingExporter.cs:222
 LATE	Description	arg:portDescription	-	Exporter/ConnectorExporter.cs:682
 LATE	FlowDirection	arg:flowDir	connector.Domain == Domain.DomainElectrical && Enum.TryParse(flowString, true, out parsedFlow) && (parsedFlow == IFCF…	Exporter/ConnectorExporter.cs:693
 LATE	PredefinedType	expr:validatedPredefinedType	!ExporterCacheManager.ExportOptionsCache.ExportAsOlderThanIFC4	Exporter/ConnectorExporter.cs:708

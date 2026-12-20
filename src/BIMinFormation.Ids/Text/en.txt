@@ -303,8 +303,10 @@ velocidade de HVAC	HVAC velocity
  (fora da lista certificada); 	 (outside the certified list); 
  (ou 	 (or 
  (padrão), mas o IDS pede 	 (standard), but the IDS requires 
+ com o que ele calcula (	 from what it calculates (
  escrito pelo exportador	 written by the exporter
- monta Qto_ColumnBaseQuantities do pilar com o que ele calcula (	 builds the column Qto_ColumnBaseQuantities from what it calculates (
+ ignora um valor informado nesta quantidade (só sai exportando do Revit 2027)	 exporter ignores a value given in this quantity (it only gets out exporting from Revit 2027)
+ monta 	 builds 
  na vista 	 in the view 
  no padrão, mas o IDS pede 	 in the standard, but the IDS requires 
  não calcula esta quantidade nem aceita um valor informado: 	 does not calculate this quantity nor accept a given value: 
@@ -316,12 +318,13 @@ velocidade de HVAC	HVAC velocity
 ' não é um 	' is not a 
 , lido do parâmetro 	, read from the parameter 
 , ou pelo parâmetro 	, or through the parameter 
-, também pedidos) e deixa de fora o peso dado no parâmetro: este peso não sai no IFC	, also asked) and leaves out the weight given in the parameter: this weight does not reach the IFC
+, também pedidos) e deixa de fora o valor dado no parâmetro: esta quantidade não sai no IFC	, also asked) and leaves out the value given in the parameter: this quantity does not get to the IFC
 : o exportador só calcula as quantidades do conjunto padrão	: the exporter only calculates the quantities of the standard set
 : vincule ou informe	: link or enter it
 atributo sem nome definido: conferir pelo texto de instructions	attribute without a defined name: check against the instructions text
 calculada com 'Exportar quantidades base'	calculated with 'Export base quantities'
 calculada com 'Exportar quantidades base' (BaseQuantities do IFC2X3)	calculated with 'Export base quantities' (IFC2X3 BaseQuantities)
+calculada pelo exportador com 'Exportar quantidades base'; o exportador do Revit 	calculated by the exporter with 'Export base quantities'; the Revit 
 calculado pelo exportador (da função do tipo: Exterior é verdadeiro)	calculated by the exporter (from the type function: Exterior is true)
 calculado pelo exportador (da inclinação)	calculated by the exporter (from the slope)
 calculado pelo exportador (do uso estrutural do elemento)	calculated by the exporter (from the structural use of the element)
@@ -661,7 +664,6 @@ vinculado a um parâmetro do Revit	linked to a Revit parameter
 . Não se edita.	. Not editable.
 : o Revit não deixa este parâmetro ter valor próprio em cada cópia do grupo. 	: Revit does not let this parameter have its own value in each group copy. 
 : sem um parâmetro IsExternal, ele usa a Função do tipo (só Interior dá falso) ou, sem ela, o hospedeiro da porta ou janela; telhados são externos.	: without an IsExternal parameter, it uses the type's Function (only Interior gives false) or, without one, the host of the door or window; roofs are external.
-; um valor informado só sai exportando do Revit 2027	; a value entered only gets out exporting from Revit 2027
 A entidade e o tipo predefinido vêm da classificação do elemento (IfcExportAs e tipo predefinido).	The entity and the predefined type come from the classification of the element (IfcExportAs and predefined type).
 Atributos do 	Attributes of 
 BIMinFormation: 	BIMinFormation: 

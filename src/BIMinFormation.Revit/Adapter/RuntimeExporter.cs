@@ -39,7 +39,8 @@ namespace BIMinFormation.Revit.Adapter
                 string exporterDll = ExporterDll(revitFolder, year);
                 string version = FileVersionInfo.GetVersionInfo(exporterDll).FileVersion ?? "?";
                 var propertyTypes = PropertyTypes(exporterDll);
-                var lines = ExporterCatalogBuilder.Lines(year, version, Enum.GetNames(typeof(IFCVersion)), propertyTypes, revitFolder);
+                var lines = ExporterCatalogBuilder.Lines(year, version, Enum.GetNames(typeof(IFCVersion)), propertyTypes, revitFolder,
+                    Path.GetDirectoryName(exporterDll));
                 using var reader = new StringReader(ExporterCatalogBuilder.Text(lines));
                 var catalog = ExporterCatalog.Parse(reader);
                 _installedDll = exporterDll;
@@ -55,6 +56,11 @@ namespace BIMinFormation.Revit.Adapter
                 return ExporterCatalog.For(embedded);
             }
         }
+
+        /// <summary>Folder of the exporter in use (its shared parameter files and certified lists).</summary>
+        internal static string ExporterFolder =>
+            Path.GetDirectoryName(ExporterDll(InstalledParameters.RevitFolder, ModelReader.RevitYear.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            ?? InstalledParameters.RevitFolder;
 
         /// <summary>The updated exporter (IFC for Revit, in ApplicationPlugins) takes priority over the one shipped with Revit.</summary>
         private static string ExporterDll(string revitFolder, string year)

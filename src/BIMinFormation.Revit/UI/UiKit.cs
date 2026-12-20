@@ -895,11 +895,26 @@ namespace BIMinFormation.Revit.UI
                 int width = Math.Max(Px(40), summary.Width > 0 && summary.IsHandleCreated
                     ? summary.ClientSize.Width - summary.Padding.Horizontal
                     : panel.ClientSize.Width - panel.Padding.Horizontal - others - summary.Padding.Horizontal);
+                // measured by the label itself, in the way it draws (GDI+ inside Revit, where the add-in does not choose the
+                // text rendering): TextRenderer counted one line less than was drawn and the last one was cut (Pre-validation
+                // maximized, 20/12/2026)
                 int text = string.IsNullOrEmpty(summary.Text) ? 0
-                    : TextRenderer.MeasureText(summary.Text, summary.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak).Height
-                      + summary.Padding.Vertical;
+                    : summary.GetPreferredSize(new Size(width + summary.Padding.Horizontal, 0)).Height;
                 int needed = Math.Max(height, text) + Px(16);
-                if (panel.Height != needed) panel.Height = needed;
+                if (panel.Height == needed) return;
+                panel.Height = needed;
+                // a height set inside the window's own layout (maximize, restore) moves neither the panel filling the rest,
+                // which kept its bounds and covered the top of the bar, nor the bar's own text, left with the old height and
+                // centered past the bottom (Pre-validation maximized, README images of 20/12/2026: buttons hidden, last line
+                // cut); both lay out again once this layout is over
+                if (panel.IsHandleCreated && panel.Parent is { } parent)
+                    panel.BeginInvoke((Action)(() =>
+                    {
+                        if (parent.IsDisposed) return;
+                        Fit();
+                        panel.PerformLayout();
+                        parent.PerformLayout();
+                    }));
             }
 
             panel.Resize += (s, e) => Fit();

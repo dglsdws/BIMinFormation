@@ -221,7 +221,7 @@ namespace BIMinFormation.Core.Fields
                         Property = property.Name,
                         DataType = property.DataType,
                         Choices = property.EnumerationValues.Count > 0 ? property.EnumerationValues : null,
-                        Parameter = quantity && !ValueOrigins.AcceptsQuantityValues(exporter) ? null : parameter?.ParameterName,
+                        Parameter = quantity && !ValueOrigins.AcceptsQuantityValues(exporter, set.Name, property.Name) ? null : parameter?.ParameterName,
                         Requirement = Asked(FacetKind.Property, set.Name, property.Name),
                     });
                 }

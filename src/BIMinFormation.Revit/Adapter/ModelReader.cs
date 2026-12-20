@@ -42,7 +42,11 @@ namespace BIMinFormation.Revit.Adapter
             [BuiltInCategory.OST_Columns] = "IfcColumn",
             [BuiltInCategory.OST_StructuralColumns] = "IfcColumn",
             [BuiltInCategory.OST_StructuralFraming] = "IfcBeam",
-            [BuiltInCategory.OST_StructuralFoundation] = "IfcFooting",
+            // structural foundations: no fixed entity. A wall foundation goes out IfcFooting STRIP_FOOTING (FootingExporter, see
+            // Entity); isolated footings and foundation slabs take the category mapping, IfcSlab BASESLAB by default
+            // (ExporterUtil.OverrideExportTypeForStructuralFamilies makes a footing IfcFooting only when the mapping says
+            // proxy). Measured 20/12/2026 in Revit 2026 and 2027 (harness -Only quantidades): a family of the structural
+            // foundation template, placed as a footing, came out IFCSLAB .BASESLAB.; the plugin read it as IfcFooting.
             [BuiltInCategory.OST_Stairs] = "IfcStair",
             [BuiltInCategory.OST_Railings] = "IfcRailing",
             [BuiltInCategory.OST_StairsRailing] = "IfcRailing", // the railing elements (Railing); checked in 2027: one IfcRailing each
@@ -158,7 +162,7 @@ namespace BIMinFormation.Revit.Adapter
         /// Predefined type the exporter gives without IfcExportAs: stair parts and run style, the stair by its shape, else
         /// the category mapping file; a floor the file says nothing about is FLOOR, or BASESLAB under a foundation slab. For a category of
         /// <see cref="CategoryEntities"/> the file counts only when it names the same entity as the element has (the
-        /// toposolid TERRAIN); its other lines say another class than the exporter writes (foundations IfcSlab).
+        /// toposolid TERRAIN).
         /// </summary>
         private static string? DefaultPredefined(Element element, string? entity)
         {
@@ -174,7 +178,9 @@ namespace BIMinFormation.Revit.Adapter
             }
 
             long category = element.Category?.Id.IdValue() ?? 0;
+            if (Is(entity, "IfcMember") && IsBrace(element)) return "BRACE";
             if (CategoryPredefined.TryGetValue(category, out string? predefined)) return predefined;
+            if (element is WallFoundation && Is(entity, "IfcFooting")) return "STRIP_FOOTING"; // FootingExporter.ExportFootingElement
             // a ceiling, floor or roof exported as IfcCovering: the exporter takes the category (revit-ifc Release_27.x.x,
             // CeilingExporter.ExportCovering, lines 131-142), not the mapping file, which gives the ceilings no type; measured
             // in Revit 2027 (user report of 16/12/2026: IfcCoveringType .CEILING. for a ceiling without a predefined type)
@@ -436,6 +442,17 @@ namespace BIMinFormation.Revit.Adapter
 
         private static bool Is(string? text, string expected) => string.Equals(text, expected, StringComparison.OrdinalIgnoreCase);
 
+        private static readonly IfcSchemaCatalog Ifc4 = IfcSchemaCatalog.For(IfcSchemaVersion.Ifc4);
+
+        /// <summary>
+        /// In IFC2X3, the type entity that keeps the class of an entity written as its supertype (IfcFurniture →
+        /// IfcFurnitureType, the exporter's IFCFURNITURETYPE); <c>null</c> when there is none or the schema is another.
+        /// </summary>
+        private static string? Ifc2X3Type(string? asked, string? exported, IfcSchemaCatalog? schema) =>
+            schema?.Version == IfcSchemaVersion.Ifc2X3 && asked != null && exported != null && !Is(asked, exported)
+                ? schema.Entity(asked + "Type")?.Name
+                : null;
+
         /// <summary>
         /// Entity the exporter writes for the one asked (measured in Revit 2027): what is not a physical element (not an
         /// <c>IfcProduct</c>, e.g. <c>IfcConstructionEquipmentResource</c>) goes out as proxy; in IFC 4.3 <c>IfcFlowTerminal</c>
@@ -455,6 +472,18 @@ namespace BIMinFormation.Revit.Adapter
             if (schema.Entity(entity) == null && string.Equals(entity, "IfcGeographicElement", StringComparison.OrdinalIgnoreCase))
             {
                 return "IfcBuildingElementProxy";
+            }
+
+            // an IFC4 entity IFC2X3 does not have goes out as its closest supertype there (IfcFurniture → IfcFurnishingElement,
+            // IfcPipeSegment → IfcFlowSegment, IfcLightFixture → IfcFlowTerminal), proxy when that one is abstract; the
+            // specific class stays on the type (IfcFurnitureType; see Ifc2X3Type). Seen in the third-party .ids test of
+            // 19/12/2026: NL (IFC2X3) on the Snowdon Towers sample, 366 IFCFURNISHINGELEMENT in the IFC read as IfcFurniture
+            if (schema.Version == IfcSchemaVersion.Ifc2X3 && schema.Entity(entity) == null && Ifc4.Entity(entity) is { } known)
+            {
+                for (string? up = known.Supertype; up != null; up = Ifc4.Entity(up)?.Supertype)
+                {
+                    if (schema.Entity(up) is { } found) return found.IsAbstract ? "IfcBuildingElementProxy" : found.Name;
+                }
             }
 #if REVIT2027
             // only the 2027 exporter: measured in Revit 2026 (IFC 4.3, families with a type) they keep the entity
@@ -520,18 +549,130 @@ namespace BIMinFormation.Revit.Adapter
             (int)BuiltInCategory.OST_RailingRailPathLines,
         };
 
-        public static IList<Element> ModelElements(Document document) =>
-            new FilteredElementCollector(document)
+        public static IList<Element> ModelElements(Document document)
+        {
+            var phase = ExportConfiguration.ExportPhase(document);
+            bool partsLeftOut = ExportConfiguration.PartsLeftOut(document);
+            bool bodilessOpeningsLeftOut = ExportConfiguration.BodilessOpeningsLeftOut(document);
+            return new FilteredElementCollector(document)
                 .WhereElementIsNotElementType()
                 .WhereElementIsViewIndependent()
-                .Where(IsModelPart)
+                .Where(e => IsModelPart(e) && !OutsideExport(e, phase, partsLeftOut, bodilessOpeningsLeftOut))
                 .ToList();
+        }
 
         /// <summary>
         /// An element <see cref="ModelElements"/> reads (the same rule): a selection of a grid, a model line or a link does not
         /// take the Data window to the Elements nor say "fora da lista" (I.13 R2-09).
         /// </summary>
-        public static bool IsModelElement(Element element) => !(element is ElementType) && !element.ViewSpecific && IsModelPart(element);
+        public static bool IsModelElement(Element element) => !(element is ElementType) && !element.ViewSpecific && IsModelPart(element)
+                                                              && !OutsideExport(element, ExportConfiguration.ExportPhase(element.Document),
+                                                                                ExportConfiguration.PartsLeftOut(element.Document),
+                                                                                ExportConfiguration.BodilessOpeningsLeftOut(element.Document));
+
+        /// <summary>
+        /// "Export to IFC" set to No on the element, or By Type on the element and No on its type (revit-ifc
+        /// ElementFilteringUtil.GetExportElementState: the element's value first, the type's when the element says By Type;
+        /// over the category). Seen in the third-party .ids test of 19/12/2026 (Snowdon Towers sample).
+        /// </summary>
+        public static bool ExportSwitchedOff(Element element)
+        {
+            var own = (IFCExportElement)(element.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT)?.AsInteger() ?? 0);
+            if (own != IFCExportElement.ByType) return own == IFCExportElement.No;
+            var type = element.Document.GetElement(element.GetTypeId());
+            var ofType = (IFCExportElementType)(type?.get_Parameter(BuiltInParameter.IFC_EXPORT_ELEMENT_TYPE)?.AsInteger() ?? 0);
+            return ofType == IFCExportElementType.No;
+        }
+
+        /// <summary>
+        /// An element the exporter leaves out of the IFC by design option or phase, as revit-ifc ElementFilteringUtil does
+        /// (GetDesignOptionFilter, GetPhaseStatusFilter, IsRoomInInvalidPhase; third-party .ids test of 19/12/2026, Snowdon
+        /// Towers sample in 2027: 685 elements evaluated by the plugin were not in the IFC): a secondary design option (the
+        /// main model and the primary options go out), a phase status other than none, existing and new in the exported phase
+        /// (demolished, temporary, past and future stay out), and a room of another phase (spaces and areas are not checked).
+        /// Also a part when the export does not write parts (<paramref name="partsLeftOut"/>, revit-ifc PartExporter) and an
+        /// element with no volume (<see cref="WithoutBody"/>), doors and windows included when
+        /// <paramref name="bodilessOpeningsLeftOut"/>.
+        /// <paramref name="phase"/>: <see cref="ExportConfiguration.ExportPhase"/>; <paramref name="partsLeftOut"/>:
+        /// <see cref="ExportConfiguration.PartsLeftOut"/>; <paramref name="bodilessOpeningsLeftOut"/>:
+        /// <see cref="ExportConfiguration.BodilessOpeningsLeftOut"/>.
+        /// </summary>
+        public static bool OutsideExport(Element element, ElementId? phase, bool partsLeftOut, bool bodilessOpeningsLeftOut = false)
+        {
+            if (ExportSwitchedOff(element)) return true;
+            if (element.DesignOption is { IsPrimary: false }) return true;
+            if (partsLeftOut && element is Part) return true;
+            if (WithoutBody(element, bodilessOpeningsLeftOut)) return true;
+            if (phase == null) return false;
+            if (element is SpatialElement)
+            {
+                if (!(element is Autodesk.Revit.DB.Architecture.Room)) return false;
+                var own = element.get_Parameter(BuiltInParameter.ROOM_PHASE)?.AsElementId();
+                return own != null && own != ElementId.InvalidElementId && own != phase;
+            }
+
+            try
+            {
+                var status = element.GetPhaseStatus(phase);
+                return status != ElementOnPhaseStatus.None && status != ElementOnPhaseStatus.Existing && status != ElementOnPhaseStatus.New;
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// An element the exporter writes nothing for because it has no volume (revit-ifc FamilyInstanceExporter: no solid
+        /// or mesh, the type is not valid and the instance is skipped): a family instance whose 3D geometry has neither solid
+        /// nor mesh (a 2D symbol such as a wheelchair circle or a floor drain drawn in plan, a reference column, an empty
+        /// curtain panel), and a curtain wall whose panels and mullions all are so. A curtain wall used as the panel of
+        /// another curtain wall goes out only with a volume of its own (CurtainSystemExporter hands the panel to
+        /// WallExporter.ExportWall, and ExportWallBase returns with no solid or mesh: the Snowdon Towers sample had 23).
+        /// Doors and windows stay unless <paramref name="openings"/> (<see cref="ExportConfiguration.BodilessOpeningsLeftOut"/>):
+        /// with 2D or a bounding box the exporter writes them from their opening. A family with nested shared families stays
+        /// (they go out on their own). Third-party
+        /// .ids test of 19/12/2026 (Snowdon Towers sample): these were the elements evaluated by the plugin and absent from
+        /// the IFC; railings, curtain walls with mullions, beam systems and rebar have no geometry of their own and go out,
+        /// so the rule is not "no geometry".
+        /// </summary>
+        public static bool WithoutBody(Element element, bool openings = false)
+        {
+            try
+            {
+                var category = element.Category?.Id.IdValue();
+                if (element is Wall { CurtainGrid: { } grid })
+                {
+                    if (category == (int)BuiltInCategory.OST_CurtainWallPanels)
+                        return !HasBody(element.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine }));
+                    var ids = grid.GetPanelIds().Concat(grid.GetMullionIds()).ToList();
+                    return ids.Count > 0 && ids.All(id => element.Document.GetElement(id) is { } part && WithoutBody(part));
+                }
+
+                if (!(element is FamilyInstance instance)) return false;
+                if (!openings && (category == (int)BuiltInCategory.OST_Doors || category == (int)BuiltInCategory.OST_Windows))
+                    return false;
+                if (instance.GetSubComponentIds().Count > 0) return false;
+                return !HasBody(element.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine }));
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return false;
+            }
+        }
+
+        private static bool HasBody(GeometryElement? geometry)
+        {
+            if (geometry == null) return false;
+            foreach (var item in geometry)
+            {
+                if (item is Solid solid && solid.Faces.Size > 0) return true;
+                if (item is Mesh mesh && mesh.NumTriangles > 0) return true;
+                if (item is GeometryInstance instance && HasBody(instance.GetSymbolGeometry())) return true;
+            }
+
+            return false;
+        }
 
         private static bool IsModelPart(Element e) =>
             e.Category != null && e.Category.CategoryType == CategoryType.Model
@@ -845,7 +986,9 @@ namespace BIMinFormation.Revit.Adapter
             foreach (var group in occurrences.Where(o => o.TypeId > 0).GroupBy(o => o.TypeId))
             {
                 var first = group.First().State;
-                string? typeEntity = _schema.TypeEntityOf(first.Entity);
+                // IFC2X3: the specific type the occurrence keeps (IfcFurnitureType of an IfcFurnishingElement)
+                string? typeEntity = first.TypeEntity != null ? _schema.Entity(first.TypeEntity)?.Name ?? _schema.TypeEntityOf(first.Entity)
+                    : _schema.TypeEntityOf(first.Entity);
                 if (typeEntity == null || !(document.GetElement(group.Key.ToElementId()) is ElementType type)) continue;
                 var state = ReadType(type, typeEntity, first, session);
                 states.Add(state);
@@ -947,6 +1090,7 @@ namespace BIMinFormation.Revit.Adapter
             watch = Watch(Tr.T("entidade e atributos"));
             watch.Start();
             string? entity = entityOverride ?? Entity(element, type).Entity;
+            string? asked = entity;
             bool swapped = false;
             if (entityOverride == null && entity != null && _schema != null)
             {
@@ -1065,6 +1209,7 @@ namespace BIMinFormation.Revit.Adapter
             return new ElementState(
                 idOverride ?? element.Id.IdValue().ToString(),
                 (entity ?? "IfcBuildingElementProxy").ToUpperInvariant(),
+                typeEntity: Ifc2X3Type(asked, entity, _schema)?.ToUpperInvariant(),
                 predefinedType: predefined,
                 isUserDefined: userDefined,
                 attributes: attributes,
@@ -1335,6 +1480,8 @@ namespace BIMinFormation.Revit.Adapter
             // in the Classification (planting, specialty equipment...)
             // then the exporter category mapping file (what the exporter itself uses for these categories)
             if (element.Category == null) return ("IfcBuildingElementProxy", EntityOrigin.Inferred);
+            if (IsBrace(element)) return ("IfcMember", EntityOrigin.Inferred);
+            if (element is WallFoundation) return ("IfcFooting", EntityOrigin.Inferred); // Exporter.cs: FootingExporter
             long id = element.Category.Id.IdValue();
             return CategoryEntities.TryGetValue((BuiltInCategory)id, out string? mapped) ? (mapped, EntityOrigin.Inferred)
                 // a site component (family of the Site category) goes out as IfcGeographicElement, not as the IfcSite of the
@@ -1344,6 +1491,14 @@ namespace BIMinFormation.Revit.Adapter
                         ? "IfcGeographicElement" : fromFile.Entity, EntityOrigin.Inferred)
                 : ("IfcBuildingElementProxy", EntityOrigin.Inferred);
         }
+
+        /// <summary>
+        /// A structural framing placed as a brace: the exporter writes IfcMember BRACE, not the IfcBeam of the category
+        /// (measured 19/12/2026 in Revit 2026 and 2027, harness -Only quantidades: the plugin read it as IfcBeam).
+        /// </summary>
+        private static bool IsBrace(Element element) =>
+            element is FamilyInstance { StructuralType: Autodesk.Revit.DB.Structure.StructuralType.Brace } instance
+            && instance.Category?.Id.IdValue() == (long)BuiltInCategory.OST_StructuralFraming;
 
         private static string NotSite(string entity) =>
             string.Equals(entity, "IfcSite", StringComparison.OrdinalIgnoreCase) ? "IfcGeographicElement" : entity;

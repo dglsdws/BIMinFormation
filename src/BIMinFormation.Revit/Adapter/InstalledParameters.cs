@@ -17,6 +17,18 @@ namespace BIMinFormation.Revit.Adapter
 
         public static string RevitFolder => Path.GetDirectoryName(typeof(Document).Assembly.Location)!;
 
+        private static string? SafeExporterFolder()
+        {
+            try
+            {
+                return RuntimeExporter.ExporterFolder;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+            {
+                return null;
+            }
+        }
+
         private static InstalledParameters? _current;
 
         /// <summary>The ones of this Revit, read once.</summary>
@@ -25,10 +37,12 @@ namespace BIMinFormation.Revit.Adapter
         public static InstalledParameters Load(string? folder = null)
         {
             var result = new InstalledParameters();
+            // the exporter in use first (an updated one brings its own files), then the Revit folder
+            string? exporter = folder == null ? SafeExporterFolder() : null;
             folder ??= RevitFolder;
             foreach (string file in new[] { "IFC Shared Parameters-RevitIFCBuiltIn_ALL.txt", "IFC Shared Parameters-RevitIFCBuiltIn-Type_ALL.txt" })
             {
-                string path = Path.Combine(folder, file);
+                string path = exporter != null && File.Exists(Path.Combine(exporter, file)) ? Path.Combine(exporter, file) : Path.Combine(folder, file);
                 if (!File.Exists(path))
                 {
                     continue;

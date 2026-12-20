@@ -16,8 +16,13 @@ namespace BIMinFormation.Exporter
         public const string TypeParametersFile = "IFC Shared Parameters-RevitIFCBuiltIn-Type_ALL.txt";
 
         public static List<string> Lines(string year, string exporterVersion, IEnumerable<string> ifcVersions,
-            IEnumerable<string> propertyTypes, string revitFolder)
+            IEnumerable<string> propertyTypes, string revitFolder, string? exporterFolder = null)
         {
+            // the files of the exporter in use: an updated one (IFC for Revit, ApplicationPlugins bundle) brings its own
+            // shared parameters and certified lists (26.5.20.12 of 18/12/2026: type parameters and certified list differ from
+            // the ones of Revit 2026); the schema files stay in the Revit folder
+            string Support(string name) =>
+                exporterFolder != null && File.Exists(Path.Combine(exporterFolder, name)) ? Path.Combine(exporterFolder, name) : Path.Combine(revitFolder, name);
             var lines = new List<string>
             {
                 "# Catálogo do exportador IFC do Revit " + year
@@ -36,12 +41,12 @@ namespace BIMinFormation.Exporter
             }
 
             lines.AddRange(propertyTypes.Select(t => "PROPERTYTYPE\t" + t));
-            AddSharedParameters(lines, Path.Combine(revitFolder, InstanceParametersFile), "I");
-            AddSharedParameters(lines, Path.Combine(revitFolder, TypeParametersFile), "T");
+            AddSharedParameters(lines, Support(InstanceParametersFile), "I");
+            AddSharedParameters(lines, Support(TypeParametersFile), "T");
             // the certified lists by view: the exporter only writes the sets of the list (ExporterCatalog.WritesInExportView).
             // Read here too, not only by tools/exporter-catalog: the plugin builds the catalog inside Revit from this method,
             // and without the lists the IFC4 export of 12/12/2026 still left Pset_DoorWindowGlazingType out
-            AddCertified(lines, Path.Combine(revitFolder, CertifiedFile));
+            AddCertified(lines, Support(CertifiedFile));
             return lines;
         }
 

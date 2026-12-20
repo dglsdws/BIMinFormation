@@ -1,5 +1,5 @@
 # Catálogo do exportador IFC do Revit 2026 gerado por tools/exporter-catalog a partir da instalação. Não editar.
-EXPORTER	2026	26.5.10.38
+EXPORTER	2026	26.5.20.12
 IFCVERSION	Default
 IFCVERSION	IFC2x2
 IFCVERSION	IFC2x3

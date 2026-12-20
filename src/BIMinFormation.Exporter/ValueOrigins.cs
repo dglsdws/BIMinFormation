@@ -147,16 +147,44 @@ namespace BIMinFormation.Exporter
         }
 
         /// <summary>
-        /// The exporter writes a quantity given in its <c>Qto_</c> parameter for any entity only from Revit 2027 on. Measured
-        /// with a slab: Revit 2025 and 2026 ignore the parameter (they calculate the slab quantities themselves) and Revit 2023
-        /// fails to export the slab ("unexpected error"). Before 2027 the quantities stay with the exporter.
+        /// The base quantity sets whose values given in the <c>Qto_</c> parameter the Revit 2026 exporter writes (all but the
+        /// weights). Measured on 19/12/2026 (harness CorporaSuite.GivenQuantities, -Only quantidades): a marker in each
+        /// quantity of 14 entities. Slab, covering, door, window, beam, member (brace), space, railing, pipe, duct and cable
+        /// carrier segments wrote the marker; wall and column wrote their own calculation; no weight came out. Roof and footing
+        /// (IfcExportAs IfcFooting: a footing family goes out IfcSlab BASESLAB by the category mapping) measured on 20/12/2026:
+        /// both wrote the marker, weights absent. The other entities stay with the exporter.
         /// </summary>
-        public static bool AcceptsQuantityValues(ExporterCatalog exporter) => exporter.Year >= 2027;
+        private static readonly HashSet<string> Accepted2026 = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Qto_SlabBaseQuantities", "Qto_CoveringBaseQuantities", "Qto_DoorBaseQuantities", "Qto_WindowBaseQuantities", "Qto_BeamBaseQuantities",
+            "Qto_MemberBaseQuantities", "Qto_SpaceBaseQuantities", "Qto_RailingBaseQuantities", "Qto_PipeSegmentBaseQuantities",
+            "Qto_DuctSegmentBaseQuantities", "Qto_CableCarrierSegmentBaseQuantities", "Qto_RoofBaseQuantities", "Qto_FootingBaseQuantities",
+        };
+
+        /// <summary>
+        /// The exporter writes a value given in the <c>Qto_</c> parameter of this quantity: from Revit 2027 on, any; in 2026,
+        /// the measured sets (<see cref="Accepted2026"/>) except weights. Without the set (a field not asked), only 2027.
+        /// </summary>
+        public static bool AcceptsQuantityValues(ExporterCatalog exporter, string? set = null, string? property = null) =>
+            exporter.Year >= 2027
+            || exporter.Year == 2026 && set != null && Accepted2026.Contains(set)
+               && !(property ?? "").EndsWith("Weight", StringComparison.Ordinal);
+
+        /// <summary>The same, for a property facet of an <c>.ids</c>.</summary>
+        public static bool AcceptsQuantityValues(ExporterCatalog exporter, Facet facet) =>
+            facet is PropertyFacet { PropertySet: SimpleValue set, BaseName: SimpleValue name }
+                ? AcceptsQuantityValues(exporter, set.Text, name.Text)
+                : AcceptsQuantityValues(exporter);
 
         /// <summary>Why a quantity the exporter does not calculate cannot get to the IFC from this Revit.</summary>
         public static string NoQuantityValues(ExporterCatalog exporter) =>
             Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" não calcula esta quantidade nem aceita um valor informado: ")
             + Tr.T("só sai exportando do Revit 2027");
+
+        /// <summary>A quantity the exporter calculates and whose value given does not get to the IFC from this Revit.</summary>
+        public static string CalculatedOnly(ExporterCatalog exporter) =>
+            Tr.T("calculada pelo exportador com 'Exportar quantidades base'; o exportador do Revit ") + exporter.Year
+            + Tr.T(" ignora um valor informado nesta quantidade (só sai exportando do Revit 2027)");
 
         private static bool IsWeight(string? dataType) => string.Equals(dataType, "IFCMASSMEASURE", StringComparison.OrdinalIgnoreCase);
 
@@ -170,18 +198,33 @@ namespace BIMinFormation.Exporter
         /// </summary>
         public static string? DropsGivenWeight(ExporterCatalog exporter, string? entity, string propertySet, string property, IEnumerable<string> askedInSet)
         {
-            if (exporter.Year < 2027 || !string.Equals(entity, "IfcColumn", StringComparison.OrdinalIgnoreCase)
-                || propertySet != "Qto_ColumnBaseQuantities" || !property.EndsWith("Weight", StringComparison.Ordinal))
+            if (exporter.Year < 2027 || !Dropped2027.TryGetValue(propertySet, out var dropped)
+                || !string.Equals(entity, dropped.Entity, StringComparison.OrdinalIgnoreCase) || !dropped.Properties.Contains(property))
             {
                 return null;
             }
 
-            var calculated = askedInSet.Where(p => !p.EndsWith("Weight", StringComparison.Ordinal)).Distinct().ToList();
+            var calculated = askedInSet.Where(p => !dropped.Properties.Contains(p)).Distinct().ToList();
             return calculated.Count == 0
                 ? null
-                : Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" monta Qto_ColumnBaseQuantities do pilar com o que ele calcula (")
-                  + string.Join(", ", calculated) + Tr.T(", também pedidos) e deixa de fora o peso dado no parâmetro: este peso não sai no IFC");
+                : Tr.T("o exportador do Revit ") + exporter.Year + Tr.T(" monta ") + propertySet + Tr.T(" com o que ele calcula (")
+                  + string.Join(", ", calculated) + Tr.T(", também pedidos) e deixa de fora o valor dado no parâmetro: esta quantidade não sai no IFC");
         }
+
+        /// <summary>
+        /// The sets the 2027 exporter builds from its own calculation when the specifications ask any quantity it calculates,
+        /// and the quantities given in the parameter it then leaves out. Column weights: measured with the BIM PR PILAR; wall
+        /// footprint areas and weights and column NetSurfaceArea: measured 19/12/2026 (harness -Only quantidades, directly and
+        /// through Fill In Parameters).
+        /// </summary>
+        private static readonly Dictionary<string, (string Entity, HashSet<string> Properties)> Dropped2027 = new Dictionary<string, (string, HashSet<string>)>
+        {
+            ["Qto_ColumnBaseQuantities"] = ("IfcColumn", new HashSet<string> { "GrossWeight", "NetWeight", "NetSurfaceArea" }),
+            ["Qto_WallBaseQuantities"] = ("IfcWall", new HashSet<string> { "GrossFootprintArea", "NetFootprintArea", "GrossWeight", "NetWeight" }),
+        };
+
+        /// <summary>The sets of <see cref="Dropped2027"/> (the context collects what the specifications ask of each).</summary>
+        public static IReadOnlyCollection<string> SetsBuiltByExporter => Dropped2027.Keys;
 
         public static OriginResult Classify(Facet facet, IfcSchemaCatalog schema, ExporterCatalog exporter)
         {
@@ -306,12 +349,12 @@ namespace BIMinFormation.Exporter
                 {
                     string? notCalculated = NotCalculatedReason(pset.Text, property.Text, propertyTemplate.DataType ?? facet.DataType);
                     return new OriginResult(ValueOrigin.ExporterQuantity,
-                        notCalculated != null && !AcceptsQuantityValues(exporter)
+                        notCalculated != null && !AcceptsQuantityValues(exporter, pset.Text, property.Text)
                             ? NoQuantityValues(exporter)
                             : (notCalculated != null
                                   ? notCalculated + Tr.T(": vincule ou informe")
                                   : Tr.T("calculada com 'Exportar quantidades base'"))
-                              + (parameter != null && AcceptsQuantityValues(exporter) ? Tr.T(", ou pelo parâmetro ") + parameter.ParameterName : ""),
+                              + (parameter != null && AcceptsQuantityValues(exporter, pset.Text, property.Text) ? Tr.T(", ou pelo parâmetro ") + parameter.ParameterName : ""),
                         parameter);
                 }
 
